@@ -63,6 +63,39 @@ class GraduateClient:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_primary_failure_checks_backup_and_only_counts_complete_coverage_as_healthy(self) -> None:
+        for board, complete in (("phenom", True), ("visa-linkedin", False)):
+            with self.subTest(board=board):
+                source = Source("example", "Example", ("https://example.com/jobs",), "https://example.com", backup_board=board)
+                monitor = Monitor((source,), FakeClient(), RoleFilter(2027, (2026,)), None, None, 1, False)
+                job = Job("example", "Example", "Associate Product Manager", "https://example.com/jobs/1")
+                with patch.dict("apm_notifier.monitor.BACKUP_SEARCHES", {board: lambda *_: (job,)}):
+                    with patch.object(monitor, "_source_responses", side_effect=ValueError("HTTP 521")):
+                        result = monitor._check_source(source)
+                    self.assertEqual(result.succeeded, complete)
+                    self.assertEqual(result.jobs, (job,))
+                    self.assertIn("HTTP 521", result.errors)
+                def incomplete(*_):
+                    yield job
+                    raise ValueError("unreadable second page")
+                with patch.dict("apm_notifier.monitor.BACKUP_SEARCHES", {board: incomplete}), \
+                        patch.object(monitor, "_source_responses", side_effect=ValueError("HTTP 521")):
+                    result = monitor._check_source(source)
+                    self.assertFalse(result.succeeded)
+                    self.assertEqual(result.jobs, (job,))
+
+    def test_workday_qualification_uses_job_description_for_an_unlabeled_internship(self) -> None:
+        client = FakeClient()
+        monitor = Monitor((), client, RoleFilter(2027, (2026,)), None, None, 1, False)
+        base = "https://adobe.wd5.myworkdayjobs.com"
+        path = "/job/New-York/Product-Management-Intern_R123"
+        job = Job("adobe", "Adobe", "Product Management Intern", base + "/external_experienced" + path)
+        search = base + "/wday/cxs/adobe/external_experienced/jobs"
+        description = json.dumps({"jobPostingInfo": {"jobDescription": "Minimum Qualifications: MBA required."}})
+        with patch.object(client, "fetch", return_value=FetchResult("", "", "application/json", description)) as fetch:
+            self.assertFalse(monitor._bachelors_eligible(job, search))
+            fetch.assert_called_once_with(search.removesuffix("/jobs") + path)
+
     def test_career_site_warnings_share_a_cooldown_across_searches_and_restarts(self) -> None:
         first = Source("product", "Example", ("https://jobs.example.com/a",), "https://jobs.example.com/")
         second = Source("general", "Example", ("https://jobs.example.com/b",), "https://jobs.example.com")

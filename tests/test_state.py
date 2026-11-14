@@ -9,6 +9,26 @@ from apm_notifier.state import StateStore
 
 
 class StateStoreTests(unittest.TestCase):
+    def test_employer_requisition_matches_across_boards_in_either_discovery_order(self) -> None:
+        for primary_first in (False, True):
+            with self.subTest(primary_first=primary_first), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "jobs.sqlite3"
+                primary = Job("mastercard-product", "Mastercard", "Associate Product Specialist",
+                              "https://mastercard.wd1.myworkdayjobs.com/CorporateCareers/job/City/Associate_R-12345-1")
+                backup = Job("mastercard", "Mastercard", "Product Specialist", "https://careers.mastercard.com/us/en/job/R-12345",
+                             requisition_id="R-12345")
+                first, second = (primary, backup) if primary_first else (backup, primary)
+                store = StateStore(path)
+                store.record_jobs((first,))
+                store.mark_notified(store.pending_jobs()[0])
+                store.close()
+                store = StateStore(path)
+                try:
+                    store.record_jobs((second,))
+                    self.assertEqual(store.job_counts(), (1, 0))
+                finally:
+                    store.close()
+
     def test_history_filters_exact_company_ignoring_case_and_keeps_recorded_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = StateStore(Path(directory) / "state.sqlite3")

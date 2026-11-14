@@ -9,6 +9,7 @@ import re
 import time
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
+from . import eightfold, partner_boards, phenom
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
@@ -19,6 +20,12 @@ from .tiktok import normalize_search_response
 
 
 LOGGER = logging.getLogger("apm_notifier")
+
+BACKUP_SEARCHES = {
+    "eightfold": eightfold.search_jobs,
+    "phenom": phenom.search_jobs,
+    "visa-linkedin": partner_boards.search_jobs,
+}
 
 
 @dataclass(frozen=True)
@@ -189,13 +196,10 @@ class Monitor:
                             continue
                         if (
                             source.verify_graduate_education
-                            and self.role_filter.is_graduate_role(job.title)
+                            and (source.backup_board or self.role_filter.is_graduate_role(job.title))
                         ):
                             if job.fingerprint not in education_checks:
-                                detail_text = job.requirements or self.client.fetch(job.url).text
-                                education_checks[job.fingerprint] = self.role_filter.allows_bachelors(
-                                    detail_text, title=job.title,
-                                )
+                                education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
                             if not education_checks[job.fingerprint]:
                                 LOGGER.info(
                                     "Skipping postgraduate-only role: %s — %s",
@@ -207,12 +211,48 @@ class Monitor:
                 fetched += 1
             except Exception as error:
                 errors.append(str(error))
+        complete_backup = False
+        if errors and source.backup_board:
+            try:
+                backup = BACKUP_SEARCHES[source.backup_board]
+                recovered = 0
+                for job in backup(self.client, source, self.role_filter):
+                    jobs[job.fingerprint] = job
+                    recovered += 1
+                complete_backup = source.backup_board != "visa-linkedin"
+                coverage = "official directory" if complete_backup else "partial listings"
+                LOGGER.info("%s: checked %s via %s, %d matching posting(s)",
+                            source.name, coverage, source.backup_board, recovered)
+                if not complete_backup:
+                    errors.append("LinkedIn checked for recent postings; full directory unavailable")
+            except Exception as error:
+                errors.append(f"{source.backup_board} backup: {error}")
         return SourceResult(
             source=source,
-            jobs=tuple(jobs.values()),
+            jobs=tuple({job.role_key: job for job in jobs.values()}.values()),
             fetched_urls=fetched,
             errors=tuple(errors),
+            complete_backup=complete_backup,
         )
+
+    def _bachelors_eligible(self, job: Job, search_url: str) -> bool:
+        if not self.role_filter.allows_bachelors("", title=job.title):
+            return False
+        if job.requirements:
+            detail = job.requirements
+        elif (urlsplit(search_url).hostname or "").endswith(".myworkdayjobs.com"):
+            # Workday's public job HTML is a shell. Its JSON detail holds the qualifications.
+            posting_path = urlsplit(job.url).path.partition("/job/")[2]
+            if not posting_path:
+                raise ValueError("Workday omitted the job detail path")
+            detail_url = search_url.removesuffix("/jobs") + "/job/" + posting_path
+            payload = json.loads(self.client.fetch(detail_url).text)
+            detail = payload.get("jobPostingInfo", {}).get("jobDescription")
+            if not isinstance(detail, str) or not detail.strip():
+                raise ValueError("Workday job description unavailable for degree check")
+        else:
+            detail = self.client.fetch(job.url).text
+        return self.role_filter.allows_bachelors(detail, title=job.title)
 
     def _source_responses(self, source: Source, index: int, url: str) -> Iterator[FetchResult]:
         body = source.request_bodies[index] if source.request_bodies else ""

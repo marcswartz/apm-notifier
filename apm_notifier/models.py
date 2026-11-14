@@ -42,6 +42,26 @@ def canonical_url(value: str) -> str:
     )
 
 
+_WORKDAY_REQUISITIONS = {
+    "mastercard.wd1.myworkdayjobs.com": r"R-\d+",
+    "adobe.wd5.myworkdayjobs.com": r"R\d+",
+    "nvidia.wd5.myworkdayjobs.com": r"JR\d+",
+    "autodesk.wd1.myworkdayjobs.com": r"\d{2}WD\d+",
+    "visa.wd5.myworkdayjobs.com": r"REF\d+[A-Z]?",
+}
+
+
+def posting_key(company: str, url: str, requisition_id: str = "") -> tuple[str, str]:
+    """Match employer requisitions across boards without merging jobs by title."""
+    if not requisition_id:
+        parts = urlsplit(url)
+        pattern = _WORKDAY_REQUISITIONS.get(parts.hostname or "")
+        if pattern and (match := re.search(rf"_({pattern})(?:-\d+)?/?$", parts.path, re.I)):
+            requisition_id = match.group(1)
+    identifier = f"req:{requisition_id.upper()}" if requisition_id else canonical_url(url)
+    return normalize_space(company).casefold(), identifier
+
+
 @dataclass(frozen=True)
 class Source:
     id: str
@@ -61,6 +81,7 @@ class Source:
     include_product_specialists: bool = True
     paginate: bool = False
     priority: bool = False
+    backup_board: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,10 +93,11 @@ class Job:
     location: str = ""
     discovered_at: str = field(default_factory=utc_now)
     requirements: str = ""
+    requisition_id: str = ""
 
     @property
     def role_key(self) -> tuple[str, str]:
-        return normalize_space(self.company).casefold(), canonical_url(self.url)
+        return posting_key(self.company, self.url, self.requisition_id)
 
     @property
     def fingerprint(self) -> str:
@@ -103,7 +125,8 @@ class SourceResult:
     jobs: tuple[Job, ...]
     fetched_urls: int
     errors: tuple[str, ...] = ()
+    complete_backup: bool = False
 
     @property
     def succeeded(self) -> bool:
-        return self.fetched_urls == len(self.source.urls) and not self.errors
+        return self.complete_backup or (self.fetched_urls == len(self.source.urls) and not self.errors)

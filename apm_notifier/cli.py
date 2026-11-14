@@ -166,7 +166,10 @@ def main(argv: list[str] | None = None) -> int:
             if arguments.command == "status":
                 total, pending = store.job_counts()
                 print(f"Tracked matches: {total}; pending notifications: {pending}")
+                active_ids = {source.id for source in load_sources(settings.sources_path)}
                 for row in store.status_rows():
+                    if row["source_id"] not in active_ids:
+                        continue
                     state = "OK" if row["consecutive_failures"] == 0 else f"FAIL x{row['consecutive_failures']}"
                     print(
                         f"{state:>8}  {row['source_name']}: matches={row['last_match_count']} "

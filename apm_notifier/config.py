@@ -172,6 +172,7 @@ def load_sources(path: Path) -> tuple[Source, ...]:
                 include_product_specialists=bool(item.get("include_product_specialists", True)),
                 paginate=bool(item.get("paginate", False)),
                 priority=bool(item.get("priority", False)),
+                backup_board=str(item.get("backup_board", "")),
             )
         )
     return tuple(source for source in sources if source.enabled)

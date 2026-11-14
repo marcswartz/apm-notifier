@@ -89,12 +89,15 @@ class SaveEnvironmentTests(unittest.TestCase):
         self.assertTrue(by_id["openai"].include_growth_product_roles)
         self.assertIn("figma", by_id)
         self.assertIn("questrade", by_id)
-        self.assertTrue(by_id["mastercard-product"].include_product_specialists)
-        self.assertTrue(by_id["mastercard-product"].paginate)
+        mastercard = by_id["mastercard"]
+        self.assertTrue(mastercard.include_product_specialists)
+        self.assertTrue(mastercard.paginate)
+        self.assertEqual(len(mastercard.request_bodies), 6)
+        self.assertTrue(any('"jobFamilyGroup"' in body for body in mastercard.request_bodies))
         self.assertTrue(by_id["questrade"].paginate)
         self.assertIn("revolut", by_id)
         self.assertIn("newgrad-community-backcheck", by_id)
-        self.assertEqual(len(sources), 53)
+        self.assertEqual(len(sources), 52)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 
-from .models import Job, SourceResult, canonical_url, normalize_space, utc_now
+from .models import Job, SourceResult, posting_key, utc_now
 
 
 HEALTH_ALERT_AFTER = timedelta(hours=6)
@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     location TEXT NOT NULL,
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
-    notified_at TEXT
+    notified_at TEXT,
+    requisition_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS source_health (
@@ -60,7 +61,10 @@ class StateStore:
             self.connection.commit()
 
     def _migrate_schema(self) -> None:
-        """Add health fields to notification histories created by older versions."""
+        """Keep older delivery and outage histories usable across upgrades."""
+        job_columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(jobs)")}
+        if "requisition_id" not in job_columns:
+            self.connection.execute("ALTER TABLE jobs ADD COLUMN requisition_id TEXT NOT NULL DEFAULT ''")
         columns = {
             row["name"]
             for row in self.connection.execute("PRAGMA table_info(source_health)").fetchall()
@@ -86,27 +90,31 @@ class StateStore:
 
     def record_jobs(self, jobs: tuple[Job, ...]) -> None:
         checked_at = utc_now()
-        known_roles = {
-            (normalize_space(row["company"]).casefold(), canonical_url(row["url"])): row["fingerprint"]
-            for row in self.connection.execute("SELECT fingerprint, company, url FROM jobs")
-        }
+        known_roles = {}
+        for row in self.connection.execute("SELECT fingerprint, company, url, requisition_id FROM jobs"):
+            known_roles[posting_key(row["company"], row["url"])] = row["fingerprint"]
+            known_roles[posting_key(row["company"], row["url"], row["requisition_id"])] = row["fingerprint"]
         with self.connection:
             for job in jobs:
                 # A direct feed and a back-check can describe one posting with
                 # different titles. Retain its stored identity and delivery state.
-                existing_fingerprint = known_roles.get(job.role_key)
+                url_key = posting_key(job.company, job.url)
+                existing_fingerprint = known_roles.get(job.role_key) or known_roles.get(url_key)
                 if existing_fingerprint is not None:
                     self.connection.execute(
-                        "UPDATE jobs SET last_seen_at = ?, location = ? WHERE fingerprint = ?",
-                        (checked_at, job.location, existing_fingerprint),
+                        "UPDATE jobs SET last_seen_at = ?, location = ?, "
+                        "requisition_id = COALESCE(NULLIF(?, ''), requisition_id) WHERE fingerprint = ?",
+                        (checked_at, job.location, job.requisition_id, existing_fingerprint),
                     )
+                    known_roles[job.role_key] = existing_fingerprint
+                    known_roles[url_key] = existing_fingerprint
                     continue
                 self.connection.execute(
                     """
                     INSERT INTO jobs(
                         fingerprint, source_id, company, title, url, location,
-                        first_seen_at, last_seen_at, notified_at
-                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                        first_seen_at, last_seen_at, notified_at, requisition_id
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
                     ON CONFLICT(fingerprint) DO UPDATE SET
                         last_seen_at = excluded.last_seen_at,
                         location = excluded.location
@@ -120,9 +128,11 @@ class StateStore:
                         job.location,
                         checked_at,
                         checked_at,
+                        job.requisition_id,
                     ),
                 )
                 known_roles[job.role_key] = job.fingerprint
+                known_roles[url_key] = job.fingerprint
 
     def pending_jobs(self) -> tuple[Job, ...]:
         rows = self.connection.execute(
@@ -262,7 +272,7 @@ class StateStore:
         return tuple(
             self.connection.execute(
                 """
-                SELECT source_name, last_checked_at, last_success_at,
+                SELECT source_id, source_name, last_checked_at, last_success_at,
                        consecutive_failures, last_match_count, last_error
                 FROM source_health
                 ORDER BY consecutive_failures DESC, source_name
