@@ -12,7 +12,7 @@ from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, resp
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
-from .models import FetchResult, Job, Source, SourceResult
+from .models import FetchResult, Job, Source, SourceResult, canonical_url
 from .notify import NotificationManager
 from .state import StateStore
 from .tiktok import normalize_search_response
@@ -49,6 +49,12 @@ class Monitor:
         self.concurrency = concurrency
         self.alert_on_first_run = alert_on_first_run
         self.browser = BrowserRenderer(client.timeout_seconds)
+        # The same career site can have several searches with different matching rules.
+        sites: dict[tuple[str, str], list[str]] = {}
+        for source in sources:
+            key = (source.name.casefold(), canonical_url(source.career_url))
+            sites.setdefault(key, []).append(source.id)
+        self.health_groups = {source_id: tuple(ids) for ids in sites.values() for source_id in ids}
 
     def run_once(self, dry_run: bool = False) -> RunSummary:
         LOGGER.info("Checking %d career sources", len(self.sources))
@@ -56,6 +62,7 @@ class Monitor:
         baseline_only = not dry_run and not self.store.is_initialized() and not self.alert_on_first_run
         delivered = 0
         attempted_alerts: set[str] = set()
+        attempted_health: set[tuple[str, ...]] = set()
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
             sources = sorted(self.sources, key=lambda source: not source.priority)
             futures = {executor.submit(self._check_source, source): source for source in sources}
@@ -77,8 +84,13 @@ class Monitor:
                     f"; {'; '.join(result.errors)}" if result.errors else "",
                 )
                 if not dry_run:
-                    if self.store.record_source_result(result):
+                    group = self.health_groups[source.id]
+                    if self.store.record_source_result(result, group) and group not in attempted_health:
+                        attempted_health.add(group)
                         outcome = self.notifier.send_health(result)
+                        if outcome.delivered:
+                            self.store.mark_health_alerted(group)
+                            LOGGER.info("Coverage warning delivered: %s", source.name)
                         if outcome.errors:
                             LOGGER.error("Health alert failed: %s", "; ".join(outcome.errors))
                     if source.priority:

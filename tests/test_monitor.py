@@ -63,6 +63,49 @@ class GraduateClient:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_career_site_warnings_share_a_cooldown_across_searches_and_restarts(self) -> None:
+        first = Source("product", "Example", ("https://jobs.example.com/a",), "https://jobs.example.com/")
+        second = Source("general", "Example", ("https://jobs.example.com/b",), "https://jobs.example.com")
+        independent = Source("ca", "Example", ("https://ca.example.com/a",), "https://ca.example.com")
+        sources = (first, second, independent)
+        failing = {first.id, second.id, independent.id}
+
+        def check(source):
+            if source.id in failing:
+                return SourceResult(source, (), 0, ("HTTP Error 521: <none>",))
+            return SourceResult(source, (), 1)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.db"
+
+            def scan(when, delivery_ok=True):
+                store = StateStore(path)
+                try:
+                    notifier = FakeNotifier()
+                    monitor = Monitor(sources, FakeClient(), RoleFilter(2027, (2026,)), store, notifier, 1, True)
+                    with (
+                        patch.object(monitor, "_check_source", side_effect=check),
+                        patch("apm_notifier.state.utc_now", return_value=when),
+                        patch.object(notifier, "send_health", return_value=NotificationOutcome(delivery_ok)) as send,
+                        self.assertLogs("apm_notifier", level="INFO"),
+                    ):
+                        monitor.run_once()
+                    return sorted(call.args[0].source.career_url.rstrip("/") for call in send.call_args_list)
+                finally:
+                    store.close()
+
+            both_sites = ["https://ca.example.com", "https://jobs.example.com"]
+            self.assertEqual(scan("2026-11-13T18:00:00+00:00"), [])
+            self.assertEqual(scan("2026-11-14T00:00:00+00:00", delivery_ok=False), both_sites)
+            self.assertEqual(scan("2026-11-14T00:05:00+00:00"), both_sites)
+            failing.remove(first.id)
+            self.assertEqual(scan("2026-11-14T00:10:00+00:00"), [])
+            failing.clear()
+            self.assertEqual(scan("2026-11-14T00:15:00+00:00"), [])
+            failing.add(second.id)
+            self.assertEqual(scan("2026-11-14T01:00:00+00:00"), [])
+            self.assertEqual(scan("2026-11-14T07:00:00+00:00"), ["https://jobs.example.com"])
+
     def test_priority_alert_and_health_are_recorded_before_slow_source_finishes(self) -> None:
         slow_started = threading.Event()
         alert_sent = threading.Event()

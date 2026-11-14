@@ -16,7 +16,10 @@ def _health_error_summary(errors: tuple[str, ...]) -> str:
     for error in errors:
         http_error = re.search(r"HTTP Error (\d+): ([^;]+)", error)
         if http_error:
-            summary = f"HTTP {http_error.group(1)}: {http_error.group(2).strip()}"
+            code, reason = http_error.group(1), http_error.group(2).strip()
+            if reason == "<none>":
+                reason = "Career site's server unavailable" if code == "521" else ""
+            summary = f"HTTP {code}: {reason}" if reason else f"HTTP {code}"
         elif "browser render" in error.casefold() and "timed out" in error.casefold():
             summary = "Browser rendering timed out after retries"
         elif "timed out" in error.casefold():

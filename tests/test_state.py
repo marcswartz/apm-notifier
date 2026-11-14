@@ -85,6 +85,8 @@ class StateStoreTests(unittest.TestCase):
                 ):
                     with self.subTest(when=when), patch("apm_notifier.state.utc_now", return_value=when):
                         self.assertEqual(store.record_source_result(failure), expected)
+                        if expected:
+                            store.mark_health_alerted((source.id,))
             finally:
                 store.close()
 
@@ -136,6 +138,7 @@ class StateStoreTests(unittest.TestCase):
                     self.assertFalse(store.record_source_result(failure))
                 with patch("apm_notifier.state.utc_now", return_value="2026-08-15T06:00:00+00:00"):
                     self.assertTrue(store.record_source_result(failure))
+                    store.mark_health_alerted((source.id,))
                 with patch("apm_notifier.state.utc_now", return_value="2026-08-16T06:00:00+00:00"):
                     self.assertFalse(store.record_source_result(failure))
                 with patch("apm_notifier.state.utc_now", return_value="2026-08-16T07:00:00+00:00"):

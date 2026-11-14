@@ -157,7 +157,7 @@ class StateStore:
                 (utc_now(),),
             )
 
-    def record_source_result(self, result: SourceResult) -> bool:
+    def record_source_result(self, result: SourceResult, group: tuple[str, ...] = ()) -> bool:
         """Persist health and return True when a throttled health alert is due."""
         now = utc_now()
         previous = self.connection.execute(
@@ -182,6 +182,15 @@ class StateStore:
             last_success = None
             last_error = "; ".join(result.errors)[:1000] or "unknown source failure"
             failure_started_at = previous_failure_start or now
+            if len(group) > 1:
+                # Carry the latest warning across overlapping outages on the same site.
+                # Existing per-search timestamps also cover upgrades during an outage.
+                placeholders = ",".join("?" for _ in group)
+                previous_alert = self.connection.execute(
+                    f"SELECT MAX(health_alerted_at) FROM source_health "
+                    f"WHERE source_id IN ({placeholders}) AND consecutive_failures > 0",
+                    group,
+                ).fetchone()[0]
 
         should_alert = (
             not result.succeeded
@@ -192,7 +201,6 @@ class StateStore:
             )
             and self._alert_is_due(previous_alert, now)
         )
-        alerted_at = now if should_alert else previous_alert
         with self.connection:
             self.connection.execute(
                 """
@@ -219,11 +227,20 @@ class StateStore:
                     failures,
                     last_error,
                     len(result.jobs),
-                    alerted_at,
+                    previous_alert,
                     failure_started_at,
                 ),
             )
         return should_alert
+
+    def mark_health_alerted(self, group: tuple[str, ...]) -> None:
+        now = utc_now()
+        with self.connection:
+            self.connection.executemany(
+                "UPDATE source_health SET health_alerted_at = ? "
+                "WHERE source_id = ? AND consecutive_failures > 0",
+                ((now, source_id) for source_id in group),
+            )
 
     @staticmethod
     def _outage_is_long_enough(
