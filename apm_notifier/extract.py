@@ -431,7 +431,7 @@ def response_has_job_signal(text: str, content_type: str) -> bool:
         return True
     if "job-search-card" in lowered and "linkedin.com/jobs/view/" in lowered:
         return True
-    if "jobpostingswithjobs" in lowered and "__reactroutercontext" in lowered:
+    if "__reactroutercontext" in lowered and _shopify_postings(text) is not None:
         return True
     if _google_result_rows(text) is not None:
         return True
@@ -1041,12 +1041,8 @@ def _hydrate_devalue(payload: Any) -> Any:
     return hydrate_index(0) if payload else None
 
 
-def _jobs_from_shopify_router(
-    text: str,
-    source: Source,
-    base_url: str,
-    role_filter: RoleFilter,
-) -> list[Job]:
+def _shopify_postings(text: str) -> list[tuple[str, str, str]] | None:
+    """Read the complete Shopify directory, including roles not drawn on the landing page."""
     chunks: list[str] = []
     for match in SHOPIFY_ROUTER_CHUNK.finditer(text):
         try:
@@ -1054,47 +1050,37 @@ def _jobs_from_shopify_router(
         except json.JSONDecodeError:
             continue
     if not chunks:
-        return []
+        return None
     try:
         root = _hydrate_devalue(json.loads("".join(chunks)))
     except json.JSONDecodeError:
-        return []
+        return None
     if not isinstance(root, dict):
-        return []
+        return None
     loader_data = root.get("loaderData")
     if not isinstance(loader_data, dict):
-        return []
-    careers = loader_data.get("($locale)/careers")
+        return None
+    careers = loader_data.get("($locale)/careers/jobs", loader_data.get("($locale)/careers"))
     if not isinstance(careers, dict):
-        return []
-    rows = careers.get("jobPostingsWithJobs")
+        return None
+    rows = careers.get("roles", careers.get("jobPostingsWithJobs"))
     if not isinstance(rows, list):
-        return []
+        return None
 
-    jobs: list[Job] = []
+    postings = []
     for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("jobPosting"), dict):
-            continue
-        posting = row["jobPosting"]
+        posting = row.get("jobPosting", row) if isinstance(row, dict) else None
+        if not isinstance(posting, dict):
+            return None
         title = _first_string(posting, TITLE_KEYS)
-        location = _first_string(posting, ("locationName", "locationExternalName"))
-        raw_url = _first_string(posting, ("externalLink", "applyLink"))
-        if not title or not raw_url:
-            continue
-        if not _matches_title(role_filter, title, source) or not role_filter.matches_location(
-            location, title
-        ):
-            continue
-        jobs.append(
-            Job(
-                source_id=source.id,
-                company=source.name,
-                title=title,
-                url=urljoin(base_url, raw_url),
-                location=location,
-            )
+        location = _location_text(posting.get("locations")) or _first_string(
+            posting, ("location", "locationName", "locationExternalName")
         )
-    return jobs
+        raw_url = _first_string(posting, ("href", "externalLink", "applyLink"))
+        if not title or not raw_url:
+            return None
+        postings.append((title, location, raw_url))
+    return postings
 
 
 def _json_object_after(text: str, marker: str) -> Any | None:
@@ -1164,7 +1150,15 @@ def extract_jobs(
         if "jobs.ea.com" in base_url:
             jobs.extend(_jobs_from_ea_cards(text, source, base_url, role_filter))
         if "shopify.com/careers" in base_url:
-            jobs.extend(_jobs_from_shopify_router(text, source, base_url, role_filter))
+            postings = _shopify_postings(text)
+            if postings is not None:
+                # Shopify's anchors also contain marketing copy and the role description.
+                return tuple(
+                    Job(source.id, source.name, title, urljoin(base_url, href), location)
+                    for title, location, href in postings
+                    if _matches_title(role_filter, title, source)
+                    and role_filter.matches_location(location, title)
+                )
         if "linkedin.com/jobs-guest/" in base_url:
             jobs.extend(_jobs_from_linkedin_cards(text, source, base_url, role_filter))
         if "disneycareers.com" in base_url:

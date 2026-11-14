@@ -510,6 +510,35 @@ class ExtractJobsTests(unittest.TestCase):
             "https://www.shopify.com/careers?ashby_jid=shopify-123",
         )
 
+    def test_shopify_directory_uses_structured_titles_and_all_locations(self) -> None:
+        # Titles and locations are references into Shopify's serialized data array.
+        payload = [
+            {"loaderData": 1}, {"($locale)/careers/jobs": 2}, {"roles": 3}, [4, 5],
+            {"title": 6, "locations": 7, "href": 8},
+            {"title": 6, "locations": 9, "href": 10},
+            "Associate Product Manager", [11, 12], "/careers/associate-pm_123",
+            [11], "/careers/associate-pm_987", "Remote - Japan", "Remote - Canada",
+        ]
+        page = "https://www.shopify.com/careers/jobs"
+        def render() -> str:
+            return (
+                "<script>window.__reactRouterContext.streamController.enqueue("
+                f"{json.dumps(json.dumps(payload))});</script>"
+                '<a href="/careers/engineer">Engineering role helping a '
+                'Product Marketing Intern in Toronto</a>'
+            )
+        self.assertTrue(response_has_job_signal(render(), "text/html"))
+        jobs = extract_jobs(render(), "text/html", self.source, page, self.filter)
+        self.assertEqual([(job.title, job.location, job.url) for job in jobs], [
+            ("Associate Product Manager", "Remote - Japan; Remote - Canada",
+             "https://www.shopify.com/careers/associate-pm_123")
+        ])
+        payload[3] = []
+        self.assertTrue(response_has_job_signal(render(), "text/html"))
+        self.assertFalse(extract_jobs(render(), "text/html", self.source, page, self.filter))
+        payload[3] = [11]  # A collection of strings isn't a readable job directory.
+        self.assertFalse(response_has_job_signal(render(), "text/html"))
+
     def test_extracts_linkedin_public_job_card_with_location(self) -> None:
         source = Source(
             id="linkedin",

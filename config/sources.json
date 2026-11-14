@@ -147,10 +147,10 @@
     {
       "id": "shopify",
       "name": "Shopify",
-      "career_url": "https://www.shopify.com/careers/disciplines/product",
+      "career_url": "https://www.shopify.com/careers/jobs",
       "include_adjacent_marketing": true,
       "urls": [
-        "https://www.shopify.com/careers"
+        "https://www.shopify.com/careers/jobs"
       ]
     },
     {
