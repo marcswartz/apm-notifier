@@ -1,6 +1,29 @@
+from html import unescape
+import re
 import unittest
+from unittest.mock import patch
 
-from apm_notifier.notify import _health_error_summary
+from apm_notifier.models import Job
+from apm_notifier.notify import NotificationManager, _health_error_summary
+
+
+class TelegramMessageTests(unittest.TestCase):
+    def test_long_alerts_preserve_all_links_and_enrolment_warnings(self):
+        notifier = NotificationManager("test", "test", "", "", 5)
+        jobs = tuple(Job("test", "A & B" * 200, "🍎" * 1000, f"https://example.com/{i}?a=1&b=2",
+                         location="City " * 900, enrollment_note="Must return to school.")
+                     for i in range(7))
+        with patch.object(notifier, "_send_telegram") as send:
+            notifier.send_job(jobs[0])
+            notifier.send_summer_batch(jobs)
+        self.assertEqual(send.call_count, 2)
+        for call, count in zip(send.call_args_list, (1, 7)):
+            text = call.args[0]
+            visible = unescape(re.sub(r"<[^>]+>", "", text))
+            self.assertLessEqual(len(visible.encode("utf-16-le")) // 2, 4096)
+            self.assertEqual(visible.count("Must return to school."), count)
+            for job in jobs[:count]:
+                self.assertIn(job.url, unescape(text))
 
 
 class HealthErrorSummaryTests(unittest.TestCase):

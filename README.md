@@ -12,10 +12,11 @@ The notifier checks **53 employers** for 2027 full-time graduate roles and summe
 
 ## How coverage works
 
-- The cloud schedule requests a scan every five minutes, with an hourly backup. TikTok starts first and can deliver eligible matches while slower boards finish. It checks the entire campus directory and a separate graduate search.
+- The cloud schedule requests a scan every five minutes, with an hourly backup. TikTok starts first and can deliver eligible matches while slower boards finish. It checks the campus directory and a separate graduate search. Each search must return the advertised number of distinct job IDs. A changing or overlapping result gets one fresh pass and stays flagged if still incomplete.
 - Apple, Amazon, Visa, Salesforce and NVIDIA scan their configured directories initially, then check new postings plus rotating older pages. Workday scans continue through the previous first page and only advance after successful checks. Capital One and Intuit use their job sitemaps. Google checks its early-career and intern search pages. Oracle checks all pages by country. Meta, Microsoft and Walmart use targeted browser searches whose public results can be limited.
 - Adobe and Mastercard use their public careers directories first, with Workday as fallback. NVIDIA and Autodesk Canada have employer directory backups. Visa's recent LinkedIn postings provide partial coverage during Workday outages. The bot still reports incomplete coverage in that case.
-- Workday entries containing only an ID are flagged for retry while later pages are still checked. Through December 23, 2026 UTC, the bot can restore the title and location of [Visa REF090878W](https://visa.wd5.myworkdayjobs.com/en-US/Visa/job/CA---Toronto-Canada/Product-Manager_REF090878W) from the indexed employer posting if that exact ID is the only field. The Toronto Product Manager role requires five years of experience with a bachelor's degree. Updated cards take precedence.
+- Workday retries up to two incomplete job IDs per scan using the employer's own search and the same filters. Unreadable entries keep coverage flagged while later pages are checked. On rotating boards, the queue survives restarts and blank cards without IDs are tracked by position.
+- ServiceNow sometimes blocks the detail page for JBR0003216, a Dublin internship. Only the exact previously verified URL and sitemap version can reuse the Dublin location after a 403. The original application must still confirm the employer and title. A changed or unavailable application leaves the check incomplete.
 - Revolut uses [Point Nine’s board](https://jobs.pointnine.com/jobs?organization.id=21659), which can lag the employer. Uber compares its public feeds with the sitemap. The community trackers can include other employers. If an employer page is inaccessible, a matching active copy of the same requisition can supply the full description.
 - Requisition IDs and canonical links preserve deduplication across scans. Telegram groups multiple summer community results with individual links. Undelivered roles must qualify again before retry. A sustained failure triggers a warning after 15 minutes for TikTok or six hours for other sites, with a weekly repeat limit.
 - A successful scan describes the configured pages checked. It cannot guarantee instant discovery of every vacancy. The workflow log reports each source's status separately.
@@ -96,11 +97,13 @@ Your computer must remain awake and connected. For genuine 24/7 coverage, run th
 
 ## Free cloud monitoring with GitHub Actions
 
-Cloudflare dispatches the included `.github/workflows/monitor.yml` every five minutes, while GitHub's own schedule provides an hourly backup. The repository may be public, but `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` must be stored as encrypted repository secrets under **Settings → Secrets and variables → Actions**. Never commit `.env`.
+Cloudflare dispatches the included `.github/workflows/monitor.yml` every five minutes, and the separate `.github/workflows/backup.yml` requests an hourly backup. Both use the same scan, concurrency group and notification history. The repository may be public, but `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` must be stored as encrypted repository secrets under **Settings → Secrets and variables → Actions**. Never commit `.env`.
 
-The five-minute dispatch cadence is a target, not an instant-alert guarantee: runner queues, previous scans, provider rate limits, and the time before a job appears in TikTok's feed can delay detection. TikTok notifications no longer wait for the full multi-company scan once the job starts.
+Runner queues, previous scans, provider rate limits and delays in the employer's feed can all delay a five-minute check. TikTok notifications no longer wait for the full multi-company scan once the job starts.
 
-The workflow restores and saves the SQLite notification history through the Actions cache. Existing notification history is restored before every check. If history is missing, current matches are sent so a lost cache cannot silently suppress opportunities. Public-repository scheduled workflows may be disabled after 60 days without repository activity and should be checked periodically.
+The workflow retries a missing Actions cache and checks SQLite integrity before use and before saving. If no history is available after both attempts, the existing first-run policy sends current matches again. A failed alert fails the run and remains eligible for retry after revalidation. If a scan fails, the workflow keeps committed alert history and restores prior page positions when the runner can finish the cleanup steps.
+
+[GitHub's schedule rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) allow delayed or dropped backup runs. In a public repository, GitHub can disable the scheduled backup after 60 days without repository activity. The primary workflow relies on the external dispatch. If both triggers stop, the bot cannot issue its own warning.
 
 ## Useful commands
 

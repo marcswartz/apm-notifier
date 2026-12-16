@@ -1,6 +1,5 @@
 import json
 from unittest import TestCase
-from unittest.mock import patch
 from urllib.error import HTTPError
 
 from apm_notifier.fetch import FetchError
@@ -38,6 +37,8 @@ class Client:
     def fetch(self, url):
         self.calls.append(url)
         result = self.data[url]
+        if isinstance(result, FetchResult):
+            return result
         if isinstance(result, int):
             error = HTTPError(url, result, "blocked", {}, None)
             error.close()
@@ -86,27 +87,53 @@ class SitemapJobsTests(TestCase):
                 list(search_jobs(client, NOW, FILTER))
             self.assertEqual(client.calls, [NOW.urls[0], *urls[:count]])
 
-    def test_verified_location_is_versioned_short_lived_and_only_a_fallback(self):
+    def test_verified_location_requires_version_and_live_employer_application(self):
         url = "https://careers.servicenow.com/jobs/jbr0003216/outbound-product-manager-intern/"
+        application = "https://servicenow.avature.net/careersmarketplace/ApplicationMethods?jobId=6414"
+        live = ("<title data-au='title'>\n Applying to Outbound Product Manager Intern &ndash; ServiceNow </title>"
+                "<h1 class='banner'>Outbound Product Manager Intern</h1>")
         version = "2026-11-25T00:00:00Z"
         index = sitemap(url).replace("</url>", f"<lastmod>{version}</lastmod></url>")
-        client = Client({NOW.urls[0]: index, url: 403})
-        with patch("apm_notifier.sitemap_jobs.utc_now", return_value="2026-12-17T10:00:00+00:00"):
-            self.assertEqual(list(search_jobs(client, NOW, FILTER)), [])
-            self.assertEqual(client.calls, [NOW.urls[0], url])
-            client.data[url] = detail("Outbound Product Manager Intern", "JBR0003216")
-            self.assertEqual(len(list(search_jobs(client, NOW, FILTER))), 1)
-        for now, page, status in (
-            ("2026-12-24T00:00:00+00:00", index, 403),
-            ("2026-12-17T10:00:00+00:00", index.replace("11-25", "11-26"), 403),
-            ("2026-12-17T10:00:00+00:00", sitemap(url), 403),
-            ("2026-12-17T10:00:00+00:00", index, 429),
+        client = Client({NOW.urls[0]: index, url: 403, application: live})
+        for _ in range(2):
+            client.calls.clear()
+            with self.assertLogs("apm_notifier", level="INFO") as logs:
+                self.assertEqual(list(search_jobs(client, NOW, FILTER)), [])
+            self.assertIn("previously verified location Dublin", logs.output[0])
+            self.assertEqual(client.calls, [NOW.urls[0], url, application])
+        client.calls.clear()
+        client.data[url] = detail("Outbound Product Manager Intern", "JBR0003216")
+        self.assertEqual(len(list(search_jobs(client, NOW, FILTER))), 1)
+        self.assertEqual(client.calls, [NOW.urls[0], url])
+        for page, status in (
+            (index.replace("11-25", "11-26"), 403),
+            (sitemap(url), 403),
+            (index, 429),
         ):
             client = Client({NOW.urls[0]: page, url: status})
-            with self.subTest(now=now, page=page, status=status), patch(
-                "apm_notifier.sitemap_jobs.utc_now", return_value=now
-            ), self.assertRaisesRegex(ValueError, "detail checks incomplete"):
+            with self.subTest(page=page, status=status), self.assertRaisesRegex(ValueError, "detail checks incomplete"):
                 list(search_jobs(client, NOW, FILTER))
+            self.assertEqual(client.calls, [NOW.urls[0], url])
+
+        for invalid in (
+            live.replace("ServiceNow", "Other employer"),
+            live.replace("Outbound", "Inbound"),
+            live.replace("h1", "div"),
+            live + "<p>This job is no longer available.</p>",
+            FetchResult(application, application.replace("6414", "6415"), "text/html", live),
+            403, 429, 503,
+        ):
+            with self.subTest(invalid=invalid):
+                later = url.replace("3216", "3217")
+                client = Client({
+                    NOW.urls[0]: index.replace("</urlset>", f"<url><loc>{later}</loc></url></urlset>"),
+                    url: 403, application: invalid,
+                    later: detail("Outbound Product Manager Intern", "JBR0003217"),
+                })
+                jobs = search_jobs(client, NOW, FILTER)
+                self.assertEqual(next(jobs).requisition_id, "JBR0003217")
+                with self.assertRaisesRegex(ValueError, "detail checks incomplete"):
+                    next(jobs)
 
     def test_no_results_invalid_paths_and_wrong_hosts_are_errors(self):
         for source, data in (

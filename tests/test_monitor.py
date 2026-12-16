@@ -149,7 +149,8 @@ class MonitorTests(unittest.TestCase):
                         patch.object(notifier, "send_health", return_value=NotificationOutcome(delivery_ok)) as send,
                         self.assertLogs("apm_notifier", level="INFO"),
                     ):
-                        monitor.run_once()
+                        result = monitor.run_once()
+                        self.assertEqual(result.delivery_failures, 0 if delivery_ok else send.call_count)
                     return sorted(call.args[0].source.career_url.rstrip("/") for call in send.call_args_list)
                 finally:
                     store.close()
@@ -269,13 +270,32 @@ class MonitorTests(unittest.TestCase):
             try:
                 notifier = FakeNotifier()
                 monitor = Monitor((priority,), FakeClient(), RoleFilter(2027, (2026,)), store, notifier, 1, True)
-                with patch.object(notifier, "send_job", return_value=NotificationOutcome(delivered=False, errors=("unavailable",))) as send:
+                with patch.object(notifier, "send_job", return_value=NotificationOutcome(
+                    delivered=False, errors=("unavailable",)
+                )) as send, self.assertLogs("apm_notifier", level="ERROR"):
                     summary = monitor.run_once()
                     self.assertEqual(send.call_count, 1)
                 self.assertEqual(summary.alerts_pending, 1)
+                self.assertEqual(summary.delivery_failures, 1)
                 self.assertEqual(monitor.run_once().alerts_delivered, 1)
             finally:
                 store.close()
+
+    def test_retry_accepts_same_application_if_backup_omits_id(self):
+        source = Source("test", "Test", ("https://example.com/",), "https://example.com",
+                        require_early_career=True)
+        store = StateStore(Path(":memory:"))
+        self.addCleanup(store.close)
+        notifier = FakeNotifier()
+        monitor = Monitor((source,), FakeClient(), RoleFilter(2027, (2026,)), store, notifier, 1, True)
+        url = "https://example.com/jobs/123"
+        store.record_jobs((Job("test", "Test", "New grad", url, requisition_id="123"),))
+        wrong = Job("backup", "Test", "New grad", url, requisition_id="456")
+        self.assertEqual(monitor._deliver_pending_jobs(set(), (wrong,)), 0)
+        latest = Job("backup", "Test", "New grad marketing", url + "?src=backup")
+        self.assertEqual(monitor._deliver_pending_jobs(set(), (latest,)), 1)
+        self.assertEqual(notifier.sent, [latest])
+        self.assertFalse(store.pending_jobs())
 
     def test_graduate_education_details_are_cached_across_search_pages(self) -> None:
         source = Source("tiktok", "TikTok", ("https://example.com/search1", "https://example.com/search2"), "https://example.com", verify_graduate_education=True)

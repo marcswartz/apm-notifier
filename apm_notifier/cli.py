@@ -185,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
             if arguments.command == "run":
                 if arguments.once:
                     summary = monitor.run_once()
-                    return 0 if summary.sources_ok else 1
+                    return 0 if summary.sources_ok and not summary.delivery_failures else 1
                 interval = arguments.interval or settings.interval_seconds
                 if interval < 60:
                     parser.error("--interval must be at least 60 seconds")

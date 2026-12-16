@@ -2,6 +2,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import Mock
 
 from apm_notifier.config import load_sources
 from apm_notifier.filtering import RoleFilter
@@ -108,3 +109,29 @@ class TikTokTests(unittest.TestCase):
         result = Monitor((self.source,), Client(), self.filter, None, None, 1, True)._check_source(self.source)
         self.assertTrue(result.succeeded, result.errors)
         self.assertEqual(result.jobs, ())
+
+    def test_overlap_or_changed_total_retries_only_the_affected_query(self):
+        def page(ids, total=4):
+            return api_response([posting(key, "Marketing Graduate - 2027 Start") for key in ids], total)
+
+        for bad in (page("bc"), page("cd", 5), page("cc"), page("cde")):
+            client = Mock(timeout_seconds=5)
+            client.fetch.side_effect = [page("ab"), bad, page("ab"), page("cd"), page("abcd")]
+            monitor = Monitor((self.source,), client, self.filter, None, None, 1, True)
+            result = monitor._check_source(self.source)
+            self.assertTrue(result.succeeded, result.errors)
+            self.assertEqual(result.fetched_urls, 2)
+            self.assertEqual([json.loads(c.kwargs["body"])["offset"] for c in client.fetch.call_args_list],
+                             [0, 2, 0, 2, 0])
+
+    def test_persistent_partial_overlap_keeps_verified_matches_and_warns(self):
+        def page(ids):
+            return api_response([posting(key, "Growth Graduate - 2027 Start") for key in ids], 4)
+
+        client = Mock(timeout_seconds=5)
+        client.fetch.side_effect = [page("ab"), page("bc"), page("ab"), page("bc"), page("abcd")]
+        result = Monitor((self.source,), client, self.filter, None, None, 1, True)._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertEqual(result.fetched_urls, 1)
+        self.assertIn("3 unique of 4", result.errors[0])
+        self.assertEqual(len(result.jobs), 4)

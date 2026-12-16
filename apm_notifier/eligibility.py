@@ -257,13 +257,23 @@ def _community_description(client, job: Job) -> str:
     raise ValueError("community posting missing or mismatched")
 
 
+_GRAD_TERM = (
+    r"(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|"
+    r"aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|"
+    r"spring|summer|fall|autumn|winter)\s+)?20\d\d\b"
+)
 _GRAD_WINDOW = re.compile(
-    r"\b(?:graduation (?:date|timeframe|window|year)|graduating|graduate|graduated)"
-    r"\s*(?:of|is|:)?\s*(?:between |from )?(?:\w{3,9} )?(20\d\d)"
-    r"\s*(?:and|through|to|[–—-])\s*(?:\w{3,9} )?(20\d\d)\b", re.I,
+    r"\b(?:graduation(?: (?:date|timeframe|window|year))?|graduating|graduated?|class of)\b"
+    r"\s*(?:(?:of|is|in|:)\s*)?"
+    r"(?:(?P<limit>by|before|after|no later than|no earlier than|on or before|on or after|between|from)\s+)?"
+    rf"(?P<dates>{_GRAD_TERM}(?:\s*(?:,?\s*(?:and|through|to|or)|[–—,/−-])\s*{_GRAD_TERM})*)"
+    r"(?:\s+or\s+(?P<bound>later|earlier|after|before|newer|prior)\b)?", re.I,
+)
+_CLEARANCE_FIELD = re.compile(
+    r"\b(?:security )?clearance(?: level)?(?: required)?\s*:\s*"
+    r"(?:secret|top secret|TS/SCI|active|confidential|full scope poly(?:graph)?)\b", re.I,
 )
 _CLEARANCE = re.compile(
-    r"\b(?:security )?clearance(?: level)?(?: required)?\s*:\s*(?:secret|top secret|TS/SCI|active|confidential)\b|"
     r"\b(?:active|current(?:ly)?(?:\s+hold(?:ing)?)?|existing|valid|possess|already (?:hold|have)|"
     r"must (?:hold|have)|holding)\b[^.;\n]{0,65}\b(?:clearance|TS/SCI|full scope poly(?:graph)?)\b|"
     r"\b(?:clearance|TS/SCI|full scope poly(?:graph)?)\b[^.;\n]{0,50}\b(?:required|mandatory|active|at (?:hire|start))\b|"
@@ -281,6 +291,26 @@ _EARLY = re.compile(
     r"early[ -](?:in (?:your|their) )?career|entry[ -]level|no (?:prior |work |professional )*experience (?:is )?(?:needed|required)|"
     r"0\s*(?:[-–]|to)\s*[123]\s*(?:years?|yrs?)|zero to (?:one|two) years|0\+? years)\b", re.I,
 )
+
+
+def _accepts_year(window: re.Match, year: int) -> bool:
+    dates = window["dates"]
+    years = [int(value) for value in re.findall(r"20\d\d", dates)]
+    if year in years:
+        return True
+    limit = (window["limit"] or "").lower()
+    if limit in {"by", "before", "no later than", "on or before"}:
+        return year <= max(years)
+    if limit in {"after", "no earlier than", "on or after"}:
+        return year >= min(years)
+    if window["bound"]:
+        if window["bound"].lower() in {"later", "after", "newer"}:
+            return year >= min(years)
+        return year <= max(years)
+    # An inclusive range may contain the target year without naming it.
+    if re.search(r"\b(?:and|through|to)\b|[–—−-]", dates, re.I):
+        return min(years) <= year <= max(years)
+    return False
 
 
 def requires_later_enrolment(text: str, year: int) -> bool:
@@ -316,21 +346,25 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
     text = re.sub(r"\bPh\.\s?D\.", "PhD", text, flags=re.I)
     text = re.sub(r"\bU\.S\.", "US", text, flags=re.I)
     text = re.sub(r"\b([BMP])\.\s*([ASHD])\.", r"\1\2", text, flags=re.I)
+    # Keep dates and standalone field labels together when splitting clauses.
+    text = re.sub(r"\b(jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.(?=\s+20\d\d\b)",
+                  r"\1", text, flags=re.I)
+    text = re.sub(r"(\b(?:clearance(?: level)?(?: required)?|graduation (?:date|year))\s*:)\s*\n+",
+                  r"\1 ", text, flags=re.I)
     title = re.sub(r"[\u2010-\u2015]", "-", title)
     internship = bool(INTERNSHIP.search(title))
     if re.search(r"\bmaster universitaire\b", text, re.I) and not BACHELORS_ALLOWED.search(text):
         return False
-    if not internship:
-        windows = _GRAD_WINDOW.findall(text)
-        if windows and not any(int(start) <= roles.target_year <= int(end) for start, end in windows):
-            return False
     if re.search(r"\b(?:contract(?:or)?|temporary|fixed[ -]term|part[ -]time|freelance)\b", title, re.I) and not internship:
         return False
     if not roles.allows_bachelors(text, title):
         return False
-    if _CLEARANCE.search(title) or re.search(r"\b(?:TS/SCI|full scope poly|cleared applicants only|cleared only)\b", title, re.I):
+    if _CLEARANCE_FIELD.search(title) or _CLEARANCE.search(title) or re.search(
+        r"\b(?:TS/SCI|full scope poly|cleared applicants only|cleared only)\b", title, re.I
+    ):
         return False
     required = True
+    graduation_windows = []
     for line in re.split(r"\n+|[.!?;]\s+", text):
         if _PREFERRED.search(line):
             required = False
@@ -338,13 +372,17 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
             required = True
         if _OPTIONAL.search(line) and not re.search(r"\b(?:must|mandatory|(?<!not )required)\b", line, re.I):
             continue
-        if not required and not re.search(r"\b(?:must|required|mandatory)\b", line, re.I):
-            continue
-        if _CLEARANCE.search(line) and not re.search(
+        # A clearance field can start a separate section after preferred skills.
+        # Keep explicit preferences and clearances obtainable later eligible.
+        if (_CLEARANCE_FIELD.search(line) or _CLEARANCE.search(line)) and not re.search(
             r"\b(?:ability|eligible|eligibility|able|willing|willingness)\b.{0,36}\b(?:obtain|acquire|apply for|gain)\b|"
             r"\b(?:can|may|or|must) obtain\b|no (?:active )?(?:security )?clearance", line, re.I,
         ):
             return False
+        if not required and not re.search(r"\b(?:must|required|mandatory|only)\b", line, re.I):
+            continue
+        if not internship:
+            graduation_windows.extend(_GRAD_WINDOW.finditer(line))
         if (ADVANCED_DEGREE.search(line) or re.search(
             r"\b(?:graduate[- ](?:level|students?|degree)|postgraduate|advanced degree|doctoral)\b", line, re.I,
         )) and not BACHELORS_ALLOWED.search(line):
@@ -357,6 +395,8 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
             r"or (?:a |an )?(?:equivalent|internship)|up to \d|less than \d", line, re.I,
         ):
             return False
+    if graduation_windows and not any(_accepts_year(window, roles.target_year) for window in graduation_windows):
+        return False
     if internship:
         if re.search(r"\b(?:[6-9]|1[0-9])[- ]months? (?:industrial )?(?:internship|co-op|placement)\b|"
                      r"\b(?:internship|co-op|placement)(?: (?:duration|length))?[: -]+(?:[6-9]|1[0-9])[- ]months?\b|"

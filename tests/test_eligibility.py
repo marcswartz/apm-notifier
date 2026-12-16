@@ -59,6 +59,37 @@ class EligibilityTests(unittest.TestCase):
                      "Active clearance preferred.", "Ability to obtain TS/SCI clearance required."):
             self.assertTrue(eligible(ROLES, PALANTIR, line), line)
 
+    def test_standalone_clearance_after_preferred_qualifications(self):
+        header = "Bachelor's degree.\nPreferred Qualifications: Strong SQL.\n"
+        for line in ("Security clearance: Secret.", "Clearance level: Full Scope Poly.",
+                     "<p>Security clearance:</p><p>Top Secret</p>",
+                     "Active Full Scope Poly Level clearance.", "Must already hold a Secret clearance."):
+            self.assertFalse(eligible(ROLES, PALANTIR, header + line), line)
+        for line in ("Active clearance preferred.", "Active clearance is not required.",
+                     "Security clearance: Must be able to obtain a Secret clearance.",
+                     "Active Secret clearance or ability to obtain one."):
+            self.assertTrue(eligible(ROLES, PALANTIR, header + line), line)
+
+    def test_full_time_graduation_year_and_alternatives(self):
+        title = "New Grad Growth Analyst"
+        for text in ("Must be graduating in May 2028.", "Must graduate in 2026.",
+                     "Class of 2028 only.", "Expected graduation date: December 2028.",
+                     "Graduating in Dec. 2028.", "Graduation year:\n2028.",
+                     "Must graduate in 2028 or later.", "Graduation year 2026 or earlier.",
+                     "Must graduate by June 2026.", "Graduation date no earlier than 2028.",
+                     "Graduating between Fall 2025 and Spring 2026."):
+            self.assertFalse(eligible(ROLES, title, text), text)
+        for text in ("Class of 2027 only.", "Graduating in 2028 preferred.",
+                     "Preferred qualifications:\nGraduating in May 2028.",
+                     "Must be graduating in December 2026 or May 2027.",
+                     "Graduation date between December 2026 and May 2028.",
+                     "Graduation year: 2026/2027.", "Class of 2026 or later.",
+                     "Graduation date of June 2028 or earlier.",
+                     "Must graduate by 2028.", "Graduating after June 2026.",
+                     "The company was founded in 2024. Graduates welcome."):
+            self.assertTrue(eligible(ROLES, title, text), text)
+        self.assertTrue(eligible(ROLES, "Marketing Intern, Summer 2027", "Class of 2028 only."))
+
     def test_degree_and_experience_limits(self):
         for text in ("Minimum Qualifications: Master's degree in business.",
                      "Currently enrolled in an MBA program", "Ph.D. required",
@@ -171,7 +202,10 @@ class EligibilityTests(unittest.TestCase):
             self.addCleanup(store.close)
             monitor = Monitor((source,), Mock(timeout_seconds=5), ROLES, store, notifier, 1, True)
             with patch.object(monitor, "_check_source", return_value=SourceResult(source, jobs, 1)):
-                self.assertEqual(monitor.run_once().alerts_pending, 3)
+                with self.assertLogs("apm_notifier", level="ERROR"):
+                    failed = monitor.run_once()
+                self.assertEqual(failed.alerts_pending, 3)
+                self.assertEqual(failed.delivery_failures, 3)
                 self.assertEqual(monitor.run_once().alerts_delivered, 3)
                 self.assertEqual(monitor.run_once().alerts_pending, 0)
             self.assertEqual(notifier.send_summer_batch.call_count, 2)

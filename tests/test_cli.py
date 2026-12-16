@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from apm_notifier.cli import main
 from apm_notifier.models import Job
+from apm_notifier.monitor import RunSummary
 from apm_notifier.state import StateStore
 
 
@@ -17,6 +18,15 @@ class HistoryCommandTests(unittest.TestCase):
         logging_setup = patch("apm_notifier.cli.logging.basicConfig")
         logging_setup.start()
         self.addCleanup(logging_setup.stop)
+
+    def test_scheduled_scan_distinguishes_failed_send_from_held_job(self):
+        with tempfile.TemporaryDirectory() as directory, (
+            patch("apm_notifier.cli.Settings.from_environment",
+                  return_value=SimpleNamespace(state_path=Path(directory) / "state.sqlite3"))
+        ), patch("apm_notifier.cli._monitor") as monitor:
+            for failures in (0, 1):
+                monitor.return_value.run_once.return_value = RunSummary(56, 0, 1, 0, 1, failures)
+                self.assertEqual(main(["run", "--once"]), failures)
 
     def test_history_prints_json_without_constructing_monitor_or_notifier(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

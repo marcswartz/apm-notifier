@@ -15,11 +15,11 @@ from . import eligibility, listings, new_boards, search_pages, sitemap_jobs, tar
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import INTERNSHIP, RoleFilter
-from .models import FetchResult, Job, Source, SourceResult, canonical_url
+from .models import FetchResult, Job, Source, SourceResult, canonical_url, posting_key
 from .notify import NotificationManager
 from .state import StateStore
-from .tiktok import normalize_search_response
-from .workday_cursor import WorkdayCursor, identify_incomplete_rows
+from . import tiktok
+from .workday_cursor import WorkdayCursor
 
 
 LOGGER = logging.getLogger("apm_notifier")
@@ -51,6 +51,7 @@ class RunSummary:
     matches: int
     alerts_delivered: int
     alerts_pending: int
+    delivery_failures: int = 0
 
 
 class Monitor:
@@ -84,6 +85,7 @@ class Monitor:
         results: list[SourceResult] = []
         baseline_only = not dry_run and not self.store.is_initialized() and not self.alert_on_first_run
         delivered = 0
+        health_failures = 0
         attempted_alerts: set[str] = set()
         attempted_health: set[tuple[str, ...]] = set()
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
@@ -114,6 +116,8 @@ class Monitor:
                         if outcome.delivered:
                             self.store.mark_health_alerted(group)
                             LOGGER.info("Coverage warning delivered: %s", source.name)
+                        else:
+                            health_failures += 1
                         if outcome.errors:
                             LOGGER.error("Health alert failed: %s", "; ".join(outcome.errors))
                     if source.priority:
@@ -162,24 +166,35 @@ class Monitor:
             delivered,
             pending,
         )
-        return RunSummary(succeeded, failed, len(jobs), delivered, pending)
+        # A held job hasn't requalified yet. Only a failed send should fail a run.
+        failures = health_failures + len(attempted_alerts) - delivered
+        if failures:
+            LOGGER.error("%d role or coverage alert(s) failed delivery and will retry", failures)
+        return RunSummary(succeeded, failed, len(jobs), delivered, pending, failures)
 
     def _deliver_pending_jobs(self, attempted: set[str], verified: tuple[Job, ...]) -> int:
         if not self.notifier.configured_channels:
             return 0
         delivered = 0
         current = {job.role_key: job for job in verified}
+        by_url = {posting_key(job.company, job.url): job for job in verified}
         strict = any(source.require_early_career for source in self.sources)
         summer = []
         for job in self.store.pending_jobs():
             # Hold old queue entries until a complete posting qualifies again.
             # Use its refreshed link, while retaining the stored notification ID.
-            if strict and job.role_key not in current:
+            latest = current.get(job.role_key)
+            if latest is None:
+                # A backup may omit the employer ID on the same application.
+                candidate = by_url.get(posting_key(job.company, job.url))
+                if candidate and not (candidate.requisition_id and job.requisition_id):
+                    latest = candidate
+            if strict and latest is None:
                 continue
             if job.fingerprint in attempted:
                 continue
             attempted.add(job.fingerprint)
-            latest = current.get(job.role_key, job)
+            latest = latest or job
             if (latest.source_id == "summer-2027-community-backcheck"
                     and self.notifier.configured_channels == ("Telegram",)):
                 summer.append((job, latest))
@@ -248,10 +263,12 @@ class Monitor:
                 LOGGER.warning("%s directory unavailable, checking Workday: %s", source.name, error)
         directory = getattr(self.client, "cache_dir", None)
         cursor = None
-        if (source.id in {"visa", "salesforce", "nvidia"} and source.paginate
-                and len(source.request_bodies) == 1 and isinstance(directory, (str, Path))):
-            cursor = WorkdayCursor(Path(directory) / f"workday-{source.id}.json",
-                                    source.urls[0] + source.request_bodies[0])
+        if (source.paginate and len(source.request_bodies) == 1
+                and (urlsplit(source.urls[0]).hostname or "").endswith(".myworkdayjobs.com")):
+            path = None
+            if source.id in {"visa", "salesforce", "nvidia"} and isinstance(directory, (str, Path)):
+                path = Path(directory) / f"workday-{source.id}.json"
+            cursor = WorkdayCursor(path, source.urls[0] + source.request_bodies[0])
         for index, url in enumerate(source.urls):
             try:
                 if source.require_early_career and source.id.endswith("community-backcheck"):
@@ -292,6 +309,10 @@ class Monitor:
             elif not any("degree check failed" in error or "boundary" in error
                          or "incomplete Workday listing" in error for error in errors):
                 cursor.checkpoint()
+            if cursor.pending and not any("incomplete Workday listing" in error for error in errors):
+                errors.append("incomplete Workday listing " + ", ".join(cursor.pending))
+            if cursor.gaps:
+                errors.append("incomplete Workday listing at position " + ", ".join(map(str, sorted(cursor.gaps))))
         complete_backup = False
         if errors and source.backup_board and not directory_first:
             try:
@@ -392,6 +413,9 @@ class Monitor:
 
     def _source_responses(self, source: Source, index: int, url: str,
                           cursor: WorkdayCursor | None = None) -> Iterator[FetchResult]:
+        if source.id == "tiktok" and source.paginate and urlsplit(url).hostname == "api.lifeattiktok.com":
+            yield from tiktok.search_pages(self.client, source, index)
+            return
         if source.id == "ea" and source.paginate:
             yield from ea.search_pages(self.client, url)
             return
@@ -410,7 +434,6 @@ class Monitor:
                 response = self.client.fetch(
                     page_url, source.headers, method=source.request_method, body=body,
                 )
-            response = normalize_search_response(response)
             if source.paginate and "linkedin.com/jobs-guest/" in url:
                 cards = LinkedInJobCardParser()
                 cards.feed(response.text)
@@ -485,10 +508,10 @@ class Monitor:
             offset = request_body.get(offset_key, 0)
             if not rows and offset < total:
                 raise ValueError(f"{url}: empty page before all {total} jobs were scanned")
-            if cursor and any(not row.get("externalPath") or not row.get("title") for row in rows):
-                identify_incomplete_rows(rows, source.id, unresolved, cursor.now)
-                if not unresolved:
-                    response = replace(response, text=json.dumps(payload))
+            if cursor:
+                visible = cursor.inspect_page(rows, offset, total)
+                if len(visible) != len(rows):
+                    response = replace(response, text=json.dumps({**payload, "jobPostings": visible}))
             page_key = json.dumps(rows, sort_keys=True)
             extracted = False
             if cursor and rows and (page_key in previous_pages or cursor.invalid_page(rows)):
@@ -496,15 +519,18 @@ class Monitor:
                 # A transient duplicate must not cause an unverified gap.
                 original = {row.get("externalPath") for row in rows}
                 yield response
-                response = normalize_search_response(self.client.fetch(
+                response = self.client.fetch(
                     page_url, source.headers, method=source.request_method, body=body,
-                ))
+                )
                 retry = json.loads(response.text)
                 fresh = retry.get("jobPostings")
                 if (not isinstance(fresh, list) or len(fresh) != len(rows) or
                         retry.get("total", retry.get("maxCount")) != reported_total):
                     raise ValueError("Workday page changed size during retry")
                 rows = fresh
+                visible = cursor.inspect_page(rows, offset, total)
+                if len(visible) != len(rows):
+                    response = replace(response, text=json.dumps({**retry, "jobPostings": visible}))
                 if cursor.invalid_page(rows) and offset >= 10 and len(rows) == 20:
                     # Workday sometimes repeats an ad within one offset. Check
                     # the same 20 positions using two pages shifted by half.
@@ -513,14 +539,15 @@ class Monitor:
                     yield response
                     halves = []
                     for shift, part in ((-10, slice(10, 20)), (10, slice(0, 10))):
-                        shifted = normalize_search_response(self.client.fetch(
+                        shifted = self.client.fetch(
                             page_url, source.headers, method=source.request_method,
                             body=json.dumps({**request_body, offset_key: offset + shift}),
-                        ))
+                        )
                         data = json.loads(shifted.text)
                         if data.get("total") not in (0, total) or not isinstance(data.get("jobPostings"), list):
                             raise ValueError("Workday directory changed during overlap check")
-                        yield shifted
+                        visible = cursor.inspect_page(data["jobPostings"], offset + shift, total)
+                        yield replace(shifted, text=json.dumps({**data, "jobPostings": visible}))
                         halves.extend(data["jobPostings"][part])
                     original.update(row.get("externalPath") for row in rows)
                     if (len(halves) != len(rows) or cursor.invalid_page(halves)
@@ -541,7 +568,8 @@ class Monitor:
                 overlap = json.loads(bridge.text).get("jobPostings")
                 if not isinstance(overlap, list) or not overlap:
                     raise ValueError("invalid Workday boundary response")
-                yield bridge
+                visible = cursor.inspect_page(overlap, boundary, total)
+                yield replace(bridge, text=json.dumps({"jobPostings": visible}))
             try:
                 next_offset = cursor.advance(rows, offset, total, overlap) if cursor else offset + len(rows)
             except ValueError as error:
@@ -553,6 +581,8 @@ class Monitor:
                 cursor = None
                 next_offset = offset + len(rows)
             if next_offset is None or next_offset >= total:
+                if cursor and cursor.pending:
+                    yield from cursor.recover(self.client, source, total)
                 if unresolved:
                     raise ValueError("; ".join(unresolved))
                 return

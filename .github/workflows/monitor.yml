@@ -1,9 +1,13 @@
 name: APM Notifier
 
 on:
-  schedule:
-    # Hourly backup; Cloudflare dispatches the primary check every five minutes.
-    - cron: "27 * * * *"
+  # Isolate GitHub's scheduled backup from the externally dispatched workflow.
+  workflow_call:
+    secrets:
+      TELEGRAM_BOT_TOKEN:
+        required: true
+      TELEGRAM_CHAT_ID:
+        required: true
   workflow_dispatch:
     inputs:
       send_test_notification:
@@ -32,7 +36,7 @@ concurrency:
 jobs:
   check-career-pages:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -56,7 +60,16 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: data
-          key: apm-notifier-state-${{ github.run_id }}
+          key: apm-notifier-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            apm-notifier-state-
+
+      - name: Retry missing history before treating this as a first run
+        if: ${{ hashFiles('data/notifier.sqlite3') == '' }}
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: data
+          key: apm-notifier-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             apm-notifier-state-
 
@@ -70,6 +83,14 @@ jobs:
             exit 1
           fi
           mkdir -p data
+          if [[ -f "$STATE_PATH" ]]; then
+            python3 .github/check_history.py
+          else
+            echo "::warning::No history restored after two attempts. Current qualifying jobs may repeat."
+          fi
+          # Keep a copy of the original directory cursors in case of interruption.
+          mkdir -p "$RUNNER_TEMP/prior-cursors"
+          find data -name '*.json' -exec cp {} "$RUNNER_TEMP/prior-cursors/" \;
           python3 --version
           google-chrome --version
 
@@ -83,6 +104,8 @@ jobs:
         run: python3 -m apm_notifier history --company "$HISTORY_COMPANY"
 
       - name: Check career pages and deliver new alerts
+        id: scan
+        timeout-minutes: 7
         if: ${{ !inputs.show_tiktok_history && !inputs.history_company }}
         run: python3 -m apm_notifier run --once
 
@@ -90,9 +113,22 @@ jobs:
         if: ${{ inputs.send_test_notification && !inputs.show_tiktok_history && !inputs.history_company }}
         run: python3 -m apm_notifier test-notification
 
+      - name: Verify history before saving
+        id: validate
+        if: ${{ always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure') }}
+        env:
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+        run: |
+          python3 .github/check_history.py
+          if [[ "$SCAN_OUTCOME" != success ]]; then
+            # Replay unfinished pages but keep committed deliveries.
+            rm -f data/*.json
+            cp -R "$RUNNER_TEMP/prior-cursors/." data/
+          fi
+
       - name: Save notification history
-        if: ${{ always() && !inputs.show_tiktok_history && !inputs.history_company }}
+        if: ${{ always() && steps.validate.outcome == 'success' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: data
-          key: apm-notifier-state-${{ github.run_id }}
+          key: apm-notifier-state-${{ github.run_id }}-${{ github.run_attempt }}

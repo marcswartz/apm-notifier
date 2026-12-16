@@ -12,6 +12,14 @@ from .fetch import trusted_ssl_context
 from .models import Job, SourceResult
 
 
+def _field(value: str, limit: int) -> str:
+    """Bound visible Telegram text in UTF-16 units before escaping HTML."""
+    encoded = value.encode("utf-16-le")
+    if len(encoded) > 2 * limit:
+        value = encoded[:2 * (limit - 1)].decode("utf-16-le", errors="ignore") + "…"
+    return escape(value)
+
+
 def _health_error_summary(errors: tuple[str, ...]) -> str:
     summaries: list[str] = []
     for error in errors:
@@ -69,10 +77,10 @@ class NotificationManager:
     def send_job(self, job: Job) -> NotificationOutcome:
         telegram_text = (
             "🚨 <b>New role</b>\n\n"
-            f"<b>{escape(job.company)}</b>\n"
-            f"{escape(job.title)}\n"
-            + (f"📍 {escape(job.location)}\n" if job.location else "")
-            + (f"🎓 {escape(job.enrollment_note)}\n" if job.enrollment_note else "")
+            f"<b>{_field(job.company, 300)}</b>\n"
+            f"{_field(job.title, 850)}\n"
+            + (f"📍 {_field(job.location, 2400)}\n" if job.location else "")
+            + (f"🎓 {_field(job.enrollment_note, 300)}\n" if job.enrollment_note else "")
             + f'\n<a href="{escape(job.url, quote=True)}">Open the application</a>'
         )
         plain_text = f"{job.company}\n{job.title}"
@@ -87,11 +95,12 @@ class NotificationManager:
         lines = ["<b>Summer internships · community tracker</b>",
                  "These openings may have been posted earlier."]
         for job in jobs:
-            label = escape(f"{job.company} — {job.title}")
+            # Seven linked entries plus the heading must fit in 4096 characters.
+            label = f"{_field(job.company, 90)} — {_field(job.title, 230)}"
             link = escape(job.url, quote=True)
-            lines.append(f'<a href="{link}">{label}</a>\n{escape(job.location)}')
+            lines.append(f'<a href="{link}">{label}</a>\n{_field(job.location, 140)}')
             if job.enrollment_note:
-                lines[-1] += f"\n🎓 {escape(job.enrollment_note)}"
+                lines[-1] += f"\n🎓 {_field(job.enrollment_note, 80)}"
         return self._send_all("\n\n".join(lines), "", "", "Summer internships")
 
     def send_health(self, result: SourceResult) -> NotificationOutcome:

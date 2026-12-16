@@ -1,25 +1,17 @@
-from datetime import datetime, timezone
+import json
+from unittest.mock import Mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from apm_notifier.workday_cursor import WorkdayCursor, identify_incomplete_rows
+from apm_notifier.fetch import FetchError
+from apm_notifier.filtering import RoleFilter
+from apm_notifier.models import FetchResult, Source
+from apm_notifier.monitor import Monitor
+from apm_notifier.workday_cursor import WorkdayCursor
 
 
 class WorkdayCursorTests(unittest.TestCase):
-    def test_only_exact_verified_card_can_be_recovered_and_evidence_expires(self):
-        for company, day, restored in (("visa", 17, True), ("visa", 24, False), ("nvidia", 17, False)):
-            rows = [{"bulletFields": ["REF090878W"]}]
-            errors = []
-            identify_incomplete_rows(rows, company, errors, datetime(2026, 12, day, tzinfo=timezone.utc))
-            self.assertEqual(not errors, restored)
-            self.assertEqual(rows[0].get("title") == "Product Manager", restored)
-        changed = [{"title": "New Grad Growth", "bulletFields": ["REF090878W"]}]
-        errors = []
-        identify_incomplete_rows(changed, "visa", errors, datetime(2026, 12, 17, tzinfo=timezone.utc))
-        self.assertTrue(errors)
-        self.assertEqual(changed[0]["title"], "New Grad Growth")
-
     def setUp(self):
         cache = TemporaryDirectory()
         self.addCleanup(cache.cleanup)
@@ -80,3 +72,125 @@ class WorkdayCursorTests(unittest.TestCase):
             cursor.advance(rows, 20, 40, page(10, 20))
         self.assertIsNone(cursor.advance(rows, 20, 40, page(10, 30)))
         self.assertEqual(len(cursor.seen), 40)
+
+
+class WorkdayRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        self.path = Path(cache.name)
+        self.client = Mock(timeout_seconds=5, cache_dir=self.path)
+        url = "https://visa.wd5.myworkdayjobs.com/wday/cxs/visa/Visa/jobs"
+        self.source = Source("visa", "Visa", (url,), "https://visa.com",
+                             request_method="POST", paginate=True,
+                             url_template="https://visa.wd5.myworkdayjobs.com/Visa/{path}",
+                             request_bodies=(json.dumps({"offset": 0, "limit": 2, "searchText": "",
+                                                       "appliedFacets": {"country": ["CA"]}}),),
+                             verify_all_education=True, require_early_career=True)
+        self.monitor = Monitor((self.source,), self.client, RoleFilter(2027, (2026,)), None, None, 1, False)
+
+    def row(self, req, degree="Bachelor's degree welcome."):
+        return {"title": "Product Manager Graduate", "externalPath": f"/job/Toronto/PM_{req}",
+                "locationsText": "Toronto, Canada", "bulletFields": [req], "requirement": degree}
+
+    def page(self, rows, total=None):
+        payload = {"total": len(rows) if total is None else total, "jobPostings": rows}
+        url = self.source.urls[0]
+        return FetchResult(url, url, "application/json", json.dumps(payload))
+
+    def test_exact_id_uses_same_region_and_full_eligibility_checks(self):
+        self.client.fetch.side_effect = [
+            self.page([{"bulletFields": ["REF090878W"]}, {"bulletFields": ["REF2W"]}]),
+            self.page([self.row("REF090878W")]), self.page([self.row("REF2W", "MBA required.")]),
+        ]
+        result = self.monitor._check_source(self.source)
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertEqual(len(result.jobs), 1)
+        self.assertTrue(result.jobs[0].url.endswith("/PM_REF090878W"))
+        self.assertEqual(result.jobs[0].title, "Product Manager Graduate")
+        for call, req in zip(self.client.fetch.call_args_list[1:], ["REF090878W", "REF2W"]):
+            body = json.loads(call.kwargs["body"])
+            self.assertEqual(body["appliedFacets"], {"country": ["CA"]})
+            self.assertEqual(body["searchText"], req)
+            self.assertEqual(body["offset"], 0)
+
+    def test_incomplete_and_unrelated_requisition_searches_stay_unhealthy(self):
+        placeholder = {"bulletFields": ["REF1W"]}
+        wrong = self.row("REF2W")
+        for response in (self.page([]), self.page([placeholder]), self.page([wrong]),
+                         self.page([{**wrong, "bulletFields": ["REF1W"]}]),
+                         self.page([self.row("REF1W"), wrong]), FetchError("rate limited")):
+            self.client.fetch.side_effect = [
+                self.page([placeholder, self.row("REF3W")]), response,
+            ]
+            result = self.monitor._check_source(self.source)
+            self.assertFalse(result.succeeded)
+            self.assertIn("REF1W", result.errors[0])
+            self.assertEqual(len(result.jobs), 1)
+            self.assertTrue(result.jobs[0].url.endswith("/PM_REF3W"))
+
+    def test_unreadable_card_without_an_id_stays_unhealthy(self):
+        self.client.fetch.return_value = self.page([{}, self.row("REF3W")])
+        result = self.monitor._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertIn("position 0", result.errors[0])
+        self.assertEqual(len(result.jobs), 1)
+
+    def test_missing_card_without_id_remains_pending_across_rotations(self):
+        rows = [self.row(f"REF{i}W") for i in range(16)]
+
+        def fetch(url, headers, method, body):
+            offset = json.loads(body)["offset"]
+            return self.page(rows[offset:offset+2], len(rows))
+
+        self.client.fetch.side_effect = fetch
+        self.assertTrue(self.monitor._check_source(self.source).succeeded)
+        rows[6] = None
+        self.assertFalse(self.monitor._check_source(self.source).succeeded)
+        rows[6] = self.row("REF6W")
+        result = self.monitor._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertIn("position 6", result.errors[0])
+        self.assertTrue(any(j.url.endswith("REF15W") for j in result.jobs))
+        result = self.monitor._check_source(self.source)
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertTrue(any(j.url.endswith("REF6W") for j in result.jobs))
+
+    def test_retry_does_not_block_rotating_older_pages(self):
+        rows = [self.row(f"REF{i}W") for i in range(16)]
+        offsets = []
+        recovered = False
+
+        def fetch(url, headers, method, body):
+            data = json.loads(body)
+            if data["searchText"]:
+                self.assertEqual(data["searchText"], "REF6W")
+                return self.page([self.row("REF6W")]) if recovered else self.page([])
+            offset = data["offset"]
+            offsets.append(offset)
+            return self.page(rows[offset:offset+2], len(rows))
+
+        self.client.fetch.side_effect = fetch
+        self.assertTrue(self.monitor._check_source(self.source).succeeded)
+        offsets.clear()
+        rows[6] = {"bulletFields": ["REF6W"]}
+        self.assertFalse(self.monitor._check_source(self.source).succeeded)
+        self.assertEqual(offsets, [0, 2, 4, 6, 8])
+        offsets.clear()
+        result = self.monitor._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertEqual(offsets, [0, 2, 10, 12, 14])
+        self.assertTrue(any(j.url.endswith("REF15W") for j in result.jobs))
+        recovered = True
+        result = self.monitor._check_source(self.source)
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertTrue(any(j.url.endswith("REF6W") for j in result.jobs))
+        self.assertFalse(json.loads((self.path / "workday-visa.json").read_text())["pending"])
+
+    def test_no_longer_listed_request_clears_only_after_page_recheck(self):
+        self.client.fetch.side_effect = [
+            self.page([{"bulletFields": ["REF1W"]}, self.row("REF2W")]), self.page([]),
+            self.page([self.row("REF2W")]), self.page([]),
+        ]
+        self.assertFalse(self.monitor._check_source(self.source).succeeded)
+        self.assertTrue(self.monitor._check_source(self.source).succeeded)

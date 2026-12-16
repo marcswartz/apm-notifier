@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime, timedelta
 from html import unescape
 import json
 import logging
@@ -14,7 +13,7 @@ import xml.etree.ElementTree as ET
 from .extract import CareerHTMLParser, _matches_title, _walk_json
 from .fetch import FetchError, HttpClient
 from .filtering import RoleFilter
-from .models import Job, Source, canonical_url, normalize_space, utc_now
+from .models import Job, Source, canonical_url, normalize_space
 
 
 _PATHS = {
@@ -22,25 +21,42 @@ _PATHS = {
     "servicenow": re.compile(r"/jobs/(?P<req>JBR\d+)/(?P<slug>[^/]+)/?", re.I),
 }
 
-# Locations confirmed on the employer's public posting. The sitemap alone
-# does not identify the country. Evidence expires after a week, and is only
-# usable if the employer URL and lastmod still match and a live read failed.
-_VERIFIED_LOCATIONS = {
+# The employer's posting on Dec 16, 2026 specified Dublin, Ireland and
+# mandatory master's enrollment. Its Apply Now link identifies the employer
+# application below. Never transfer those facts to another posting version.
+_SERVICENOW_EXCLUSIONS = {
     ("https://careers.servicenow.com/jobs/jbr0003216/outbound-product-manager-intern/",
-     "2026-11-25T00:00:00Z"): ("2026-12-16T20:06:00+00:00", "Dublin, Ireland"),
+     "2026-11-25T00:00:00Z"): (
+        "https://servicenow.avature.net/careersmarketplace/ApplicationMethods?jobId=6414",
+        "Outbound Product Manager Intern", "Dublin, Ireland",
+    ),
 }
 
 
-def _outside_region(url: str, modified: str, roles: RoleFilter) -> bool:
-    evidence = _VERIFIED_LOCATIONS.get((url, modified))
+def _outside_region(client: HttpClient, url: str, modified: str, roles: RoleFilter) -> bool:
+    """Only reuse a verified exclusion while its original application is still live."""
+    evidence = _SERVICENOW_EXCLUSIONS.get((url, modified))
     if not evidence:
         return False
-    checked, location = evidence
-    age = datetime.fromisoformat(utc_now()) - datetime.fromisoformat(checked)
-    if not timedelta() <= age < timedelta(days=7) or roles.matches_location(location):
+    application, title, location = evidence
+    if roles.matches_location(location):
+        return False
+    response = client.fetch(application)
+    if response.final_url != application:
+        return False
+    # The public ATS page has the employer and role, but no country. Check
+    # both the document title and visible heading. A generic login/closed
+    # page or a redirect to a different application cannot verify this job.
+    for tag, expected in (("title", f"Applying to {title} – ServiceNow"), ("h1", title)):
+        values = re.findall(rf"<{tag}\b[^>]*>(.*?)</{tag}>", response.text, re.I | re.S)
+        if len(values) != 1 or normalize_space(unescape(values[0])) != expected:
+            return False
+    if re.search(r"\b(?:no longer (?:available|accepting|open)|position (?:has been )?filled|"
+                 r"job (?:has )?(?:expired|closed))\b", response.text, re.I):
         return False
     logging.getLogger("apm_notifier").info(
-        "Using verified location %s (checked %s) after 403 for %s", location, checked, url
+        "ServiceNow detail denied for %s. Matched live application and sitemap version %s. "
+        "Using previously verified location %s.", url, modified, location
     )
     return True
 
@@ -169,8 +185,13 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
         except FetchError as error:
             cause = error.__cause__
             code = cause.code if isinstance(cause, HTTPError) else None
-            if code == 403 and _outside_region(url, modified, role_filter):
-                continue
+            if code == 403 and source.id == "servicenow":
+                try:
+                    if _outside_region(client, url, modified, role_filter):
+                        denied = 0
+                        continue
+                except FetchError as fallback_error:
+                    errors.append(f"{req} application unavailable: {fallback_error}")
             errors.append(f"{req} {error}")
             denied = denied + 1 if code == 403 else 0
             if code == 429 or denied >= 2:

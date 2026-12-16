@@ -7,36 +7,27 @@ import json
 import logging
 import re
 
+from .fetch import FetchError, HttpClient
+from .models import FetchResult, Source
 
-def identify_incomplete_rows(rows: list[dict], source_id: str, unresolved: list[str], now: datetime) -> None:
-    """Keep paging past cards containing just a requisition ID, without hiding a gap."""
-    for row in rows:
-        if row.get("externalPath") and row.get("title"):
-            continue
-        fields = row.get("bulletFields")
-        if not isinstance(fields, list) or len(fields) != 1 or not re.fullmatch(r"[\w-]+", str(fields[0])):
-            continue
-        req = str(fields[0])
-        # The employer's indexed posting identifies this exact card as a Toronto
-        # Product Manager requiring five years with a bachelor's. Only restore
-        # the public card fields, never override an updated ad or grant eligibility.
-        if (source_id == "visa" and row == {"bulletFields": ["REF090878W"]}
-                and datetime(2026, 12, 16, tzinfo=timezone.utc) <= now < datetime(2026, 12, 24, tzinfo=timezone.utc)):
-            row.update(title="Product Manager", locationsText="CA - Toronto, Canada",
-                       externalPath="/job/CA---Toronto-Canada/Product-Manager_REF090878W")
-            logging.getLogger("apm_notifier").info("Restored verified Visa card %s from employer listing", req)
-            continue
-        unresolved.append(f"incomplete Workday listing {req}")
-        # This is only a pagination key. The original response is used for
-        # extraction, so no synthetic URL can reach a user.
-        if not row.get("externalPath"):
-            row["externalPath"] = "unresolved:" + req
+
+def _requisition(row: dict) -> str:
+    fields = row.get("bulletFields")
+    if isinstance(fields, list) and len(fields) == 1 and isinstance(fields[0], str):
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,80}", fields[0]):
+            return fields[0]
+    return ""
+
+
+def _complete(row: dict) -> bool:
+    return all(isinstance(row.get(field), str) and row[field].strip()
+               for field in ("title", "externalPath"))
 
 
 class WorkdayCursor:
     """Read the newest pages through the previous first page, then rotate older pages."""
 
-    def __init__(self, path: Path, query: str) -> None:
+    def __init__(self, path: Path | None, query: str) -> None:
         self.path = path
         self.query = query
         self.first: list[str] = []
@@ -50,17 +41,98 @@ class WorkdayCursor:
         self.seen: set[str] = set()
         self.boundaries: set[int] = set()
         self.now = datetime.now(timezone.utc)
+        # Keep a bounded per-scan lookup budget for missing ad details, separate
+        # from pagination. A persistently damaged card must not stall the board.
+        self.pending: dict[str, int] = {}
+        self.gaps: set[int] = set()
+        self.incomplete: set[str] = set()
+        self.offsets: set[int] = set()
+        if path is None:
+            return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             checked = datetime.fromisoformat(data["checked"])
             if (data["query"] == query and self.now - timedelta(hours=2) <= checked <= self.now
                     and type(data["next"]) is int and data["next"] >= 0
                     and isinstance(data["first"], list) and all(isinstance(x, str) for x in data["first"])):
+                pending = data.get("pending", {})
+                gaps = data.get("gaps", [])
+                if not isinstance(gaps, list) or not all(type(n) is int and n >= 0 for n in gaps):
+                    return
+                if not isinstance(pending, dict) or not all(
+                    re.fullmatch(r"[A-Za-z0-9_-]{1,80}", k) and type(v) is int and v >= 0
+                    for k, v in pending.items()
+                ):
+                    return
+                self.pending = pending
+                self.gaps = set(gaps)
                 self.previous = set(data["first"])
                 self.cursor = data["next"]
                 self.initial = data.get("initial", False)
         except (OSError, ValueError, TypeError, KeyError):
             pass  # A cold start always reads every page.
+
+    def inspect_page(self, rows: list[dict], offset: int, total: int) -> list[dict]:
+        """Omit unreadable cards from extraction, retaining their paging identities."""
+        self.offsets.add(offset)
+        # Without a requisition ID we can only verify that position on a later
+        # pass. Keep the warning active between rotations and across restarts.
+        self.gaps = {n for n in self.gaps if n < total and not offset <= n < offset + len(rows)}
+        visible = []
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                rows[index] = row = {}
+            req = _requisition(row)
+            if _complete(row):
+                visible.append(row)
+                if req in self.pending and re.search(rf"_{re.escape(req)}(?:-\d+)?$", row["externalPath"]):
+                    self.pending.pop(req, None)
+                continue
+            if req:
+                self.pending[req] = offset
+                self.incomplete.add(req)
+            else:
+                self.gaps.add(offset + index)
+            # Only used by the cursor. Never pass a synthetic URL to extraction.
+            row["externalPath"] = "unresolved:" + (req or f"position:{offset + index}")
+        return visible
+
+    def recover(self, client: HttpClient, source: Source, total: int) -> list[FetchResult]:
+        """Look up a few incomplete requisitions in the same employer search."""
+        results = []
+        url = source.urls[0]
+        if "/wday/cxs/" not in url:
+            raise ValueError(f"incomplete Workday listing {', '.join(self.pending)} without a requisition search endpoint")
+        for req in list(self.pending)[:2]:
+            # Rotate unsuccessful lookups so one broken ID cannot starve the rest.
+            offset = self.pending.pop(req)
+            self.pending[req] = offset
+            body = json.loads(source.request_bodies[0])
+            body.update(searchText=req, offset=0)
+            try:
+                response = client.fetch(url, source.headers, method="POST", body=json.dumps(body))
+                page = json.loads(response.text)
+            except (FetchError, ValueError) as error:
+                logging.getLogger("apm_notifier").warning("Workday lookup for %s failed: %s", req, error)
+                break
+            if not isinstance(page, dict) or type(page.get("total")) is not int:
+                continue
+            rows = page.get("jobPostings")
+            if page["total"] == 0 and rows == []:
+                # An empty keyword search alone is not proof of closure. The
+                # original page must also have been rechecked or disappeared.
+                if req not in self.incomplete and (offset in self.offsets or offset >= total):
+                    del self.pending[req]
+                continue
+            if page["total"] != 1 or not isinstance(rows, list) or len(rows) != 1:
+                continue
+            row = rows[0]
+            if (isinstance(row, dict) and _complete(row) and _requisition(row) == req
+                    and re.fullmatch(rf"/job/[^?#]+_{re.escape(req)}(?:-\d+)?", row["externalPath"])
+                    and isinstance(row.get("locationsText"), str) and row["locationsText"].strip()):
+                results.append(response)
+                del self.pending[req]
+        return results
 
     @staticmethod
     def invalid_page(rows: list[dict]) -> bool:
@@ -121,9 +193,12 @@ class WorkdayCursor:
             self.save()
 
     def save(self) -> None:
+        if self.path is None:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"checked": self.now.isoformat(), "first": self.first,
                                          "query": self.query, "next": self.next,
-                                         "initial": self.initial}), encoding="utf-8")
+                                         "initial": self.initial, "pending": self.pending,
+                                         "gaps": sorted(self.gaps)}), encoding="utf-8")
         temporary.replace(self.path)
