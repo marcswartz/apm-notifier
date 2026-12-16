@@ -56,13 +56,21 @@ def _details(client: HttpClient, board: str, job_id: str) -> tuple[str, str]:
     return url, requirements
 
 
+def _available_postings(client: HttpClient, board: str, errors: list[str]) -> Iterator[dict]:
+    # Finish verifying matches from earlier pages even if a later page failed.
+    try:
+        yield from _postings(client, board)
+    except (ValueError, RuntimeError) as error:
+        errors.append(str(error))
+
+
 def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> Iterator[Job]:
     board = source.urls[0].split("?", 1)[0].rstrip("/")
     countries = {"gb" if code == "UK" else code.lower() for code in role_filter.allowed_countries}
     # Multiple public ads for one requisition can each name a different office.
     matching: dict[str, list[dict]] = {}
     errors = []
-    for row in _postings(client, board):
+    for row in _available_postings(client, board, errors):
         title = normalize_space(row["name"])
         if not _matches_title(role_filter, title, source) or not role_filter.allows_bachelors("", title):
             continue
@@ -90,4 +98,4 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
                           requirements=requirements, requisition_id=requisition)
             break
     if errors:
-        raise ValueError("LinkedIn careers detail check failed: " + "; ".join(errors))
+        raise ValueError("LinkedIn careers scan incomplete: " + "; ".join(errors))

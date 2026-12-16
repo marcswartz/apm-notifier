@@ -50,11 +50,22 @@ class LinkedInCareersTests(TestCase):
         first = {"totalFound": 2, "offset": 0, "content": [posting("1")]}
         for pages in (
             [{"totalFound": 0, "offset": 0, "content": []}],
-            [first, {"totalFound": 2, "offset": 1, "content": []}],
-            [first, {"totalFound": 2, "offset": 1, "content": [posting("1")]}],
+            [first, {"totalFound": 2, "offset": 1, "content": []}, detail("1", "BA required.")],
+            [first, {"totalFound": 2, "offset": 1, "content": [posting("1")]}, detail("1", "BA required.")],
         ):
             with self.subTest(pages=pages), self.assertRaises(ValueError):
                 list(search_jobs(client_with(*pages), SOURCE, FILTER))
+
+    def test_page_failure_keeps_verified_first_page_matches_and_signals_error(self):
+        client = client_with(
+            {"totalFound": 2, "offset": 0, "content": [posting("1")]},
+            {"totalFound": 2, "offset": 1, "content": []},
+            detail("1", "Bachelor's degree required."),
+        )
+        jobs = search_jobs(client, SOURCE, FILTER)
+        self.assertEqual(next(jobs).requisition_id, "REF1")
+        with self.assertRaisesRegex(ValueError, "scan incomplete"):
+            next(jobs)
 
     def test_bad_detail_keeps_other_matches_and_signals_incomplete_scan(self):
         client = client_with(
