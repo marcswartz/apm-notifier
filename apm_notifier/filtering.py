@@ -423,6 +423,10 @@ class RoleFilter:
                     # Only separators and degree terms can join the options.
                     degrees = sorted([bachelor, *advanced_degrees], key=lambda degree: degree.start())
                     joins = [clause[a.end():b.start()].strip().lower() for a, b in zip(degrees, degrees[1:])]
+                    if (len(degrees) >= 3 and all(join in {",", ", and", "and"} for join in joins)
+                            and (re.search(r",\s*or (?:the |an )?equivalent", clause, re.I)
+                                 or re.search(r"(?:programs? include|students studying|students welcome)", clause, re.I))):
+                        continue
                     if (all(re.fullmatch(r"(?:degree\s*)?(?:,|/|,?\s*(?:or|and/or))", join) for join in joins)
                             and any("or" in join or "/" in join for join in joins)):
                         continue

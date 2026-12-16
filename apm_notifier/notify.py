@@ -72,11 +72,14 @@ class NotificationManager:
             f"<b>{escape(job.company)}</b>\n"
             f"{escape(job.title)}\n"
             + (f"📍 {escape(job.location)}\n" if job.location else "")
+            + (f"🎓 {escape(job.enrollment_note)}\n" if job.enrollment_note else "")
             + f'\n<a href="{escape(job.url, quote=True)}">Open the application</a>'
         )
         plain_text = f"{job.company}\n{job.title}"
         if job.location:
             plain_text += f"\n{job.location}"
+        if job.enrollment_note:
+            plain_text += f"\n{job.enrollment_note}"
         return self._send_all(telegram_text, plain_text, job.url, f"New role at {job.company}")
 
     def send_summer_batch(self, jobs: tuple[Job, ...]) -> NotificationOutcome:
@@ -87,6 +90,8 @@ class NotificationManager:
             label = escape(f"{job.company} — {job.title}")
             link = escape(job.url, quote=True)
             lines.append(f'<a href="{link}">{label}</a>\n{escape(job.location)}')
+            if job.enrollment_note:
+                lines[-1] += f"\n🎓 {escape(job.enrollment_note)}"
         return self._send_all("\n\n".join(lines), "", "", "Summer internships")
 
     def send_health(self, result: SourceResult) -> NotificationOutcome:

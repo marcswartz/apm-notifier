@@ -5,12 +5,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from apm_notifier.config import load_sources, PROJECT_ROOT
-from apm_notifier.eligibility import eligible
+from apm_notifier.eligibility import eligible, requires_later_enrolment
 from apm_notifier.extract import _matches_title, extract_jobs
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import Job, SourceResult
 from apm_notifier.monitor import Monitor
-from apm_notifier.notify import NotificationOutcome
+from apm_notifier.notify import NotificationManager, NotificationOutcome
 from apm_notifier.state import StateStore
 
 
@@ -85,16 +85,41 @@ class EligibilityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 eligible(ROLES, PALANTIR, text)
 
-    def test_summer_eligibility_for_graduating_class(self):
+    def test_summer_eligibility_for_returning_students(self):
         title = "Growth Intern, Summer 2027"
         for text in ("Must be returning to school after the internship.",
                      "At the end of the internship, you must return to school to continue your education.",
                      "Must be graduating between December 2027 and May 2028.",
                      "Graduating in 2028.", "Must be a rising junior."):
-            self.assertFalse(eligible(ROLES, title, text), text)
+            self.assertTrue(eligible(ROLES, title, text), text)
+            self.assertTrue(requires_later_enrolment(text, 2027), text)
         self.assertTrue(eligible(ROLES, title, "May 2027 graduates welcome."))
         self.assertTrue(eligible(ROLES, title, "Graduating in 2028 preferred."))
+        self.assertTrue(eligible(ROLES, "Marketing Intern", "Graduating in Summer 2028."))
+        self.assertFalse(requires_later_enrolment("Graduating in 2028 preferred.", 2027))
         self.assertTrue(eligible(ROLES, title, "Graduation date between December 2026 and May 2027."))
+        for restriction in ("Master's required.", "Active security clearance required.", "MBA students only."):
+            self.assertFalse(eligible(ROLES, title, restriction + " Must return to school afterward."))
+
+    def test_return_to_school_note_in_individual_and_batched_alerts(self):
+        source = SOURCES["intuit"]
+        detail = ("Current enrollment in a degree-seeking program (associate’s, bachelor's, master's, MBA, "
+                  "PhD, or the equivalent) with an expected graduation date after the internship ends. "
+                  "Relevant programs include bachelor's, master’s, MBA, and PhD students studying Business.")
+        job = Job(source.id, source.name, "Summer 2027 Product Manager Intern", "https://example.com/1",
+                  requirements=detail)
+        monitor = Monitor((source,), Mock(timeout_seconds=5), ROLES, None, None, 1, False)
+        checked = monitor._verified_job(source, job, job.url)
+        self.assertIn("return-to-school", checked.enrollment_note)
+        ordinary = monitor._verified_job(source, replace(job, requirements=OPEN), job.url)
+        self.assertFalse(ordinary.enrollment_note)
+        notifier = NotificationManager("", "", "", "", 5)
+        with patch.object(notifier, "_send_all") as send:
+            notifier.send_job(checked)
+            for message in send.call_args.args[:2]:
+                self.assertIn(checked.enrollment_note, message)
+            notifier.send_summer_batch((checked, ordinary))
+            self.assertEqual(send.call_args.args[0].count(checked.enrollment_note), 1)
 
     def test_generic_titles_require_evidence_from_full_ad(self):
         for title in ("Product Manager", "Product Manager, Self-serve Growth",

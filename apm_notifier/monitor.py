@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections.abc import Iterator
 import logging
 import json
@@ -14,7 +14,7 @@ from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, 
 from . import eligibility, listings, new_boards, search_pages, sitemap_jobs, targeted
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
-from .filtering import RoleFilter
+from .filtering import INTERNSHIP, RoleFilter
 from .models import FetchResult, Job, Source, SourceResult, canonical_url
 from .notify import NotificationManager
 from .state import StateStore
@@ -234,15 +234,15 @@ class Monitor:
         jobs: dict[str, Job] = {}
         errors: list[str] = []
         fetched = 0
-        education_checks: dict[str, bool] = {}
+        education_checks: dict[str, Job | None] = {}
         # One full employer directory costs far fewer requests than overlapping
         # Workday keyword searches and includes growth and GTM outside PM teams.
         directory_first = source.require_early_career and source.backup_board == "phenom"
         if directory_first:
             try:
                 for job in phenom.search_jobs(self.client, source, self.role_filter):
-                    if self._eligible(source, job, job.url):
-                        jobs[job.fingerprint] = job
+                    if checked := self._verified_job(source, job, job.url):
+                        jobs[job.fingerprint] = checked
                 return SourceResult(source, tuple(jobs.values()), 0, complete_backup=True)
             except Exception as error:
                 LOGGER.warning("%s directory unavailable, checking Workday: %s", source.name, error)
@@ -268,18 +268,20 @@ class Monitor:
                     ):
                         if job.fingerprint not in education_checks:
                             try:
-                                education_checks[job.fingerprint] = self._eligible(source, job, url)
+                                education_checks[job.fingerprint] = self._verified_job(source, job, url)
                             except Exception as error:
                                 # An unavailable detail page shouldn't hide later jobs on the board.
                                 errors.append(f"{job.url}: degree check failed: {error}")
                                 continue
-                        if not education_checks[job.fingerprint]:
+                        checked = education_checks[job.fingerprint]
+                        if checked is None:
                             LOGGER.info(
                                 "Skipping role outside eligibility rules: %s — %s",
                                 source.name,
                                 job.title,
                             )
                             continue
+                        job = checked
                     jobs[job.fingerprint] = job
                 fetched += 1
             except Exception as error:
@@ -295,8 +297,10 @@ class Monitor:
                 backup = BACKUP_SEARCHES[source.backup_board]
                 recovered = 0
                 for job in backup(self.client, source, self.role_filter):
-                    if source.require_early_career and not self._eligible(source, job, job.url):
-                        continue
+                    if source.require_early_career:
+                        job = self._verified_job(source, job, job.url)
+                        if job is None:
+                            continue
                     jobs[job.fingerprint] = job
                     recovered += 1
                 complete_backup = source.backup_board != "visa-linkedin"
@@ -319,12 +323,12 @@ class Monitor:
                          jobs: dict[str, Job], errors: list[str]) -> None:
         candidates = {job.role_key: job for job in self._source_jobs(source, index, url)}
 
-        def verify(job: Job) -> bool:
+        def verify(job: Job) -> Job | None:
             if not self.role_filter.allows_bachelors("", job.title):
-                return False
+                return None
             if source.verify_job_links and not self.client.url_exists(job.url):
-                return False
-            return self._eligible(source, job, url)
+                return None
+            return self._verified_job(source, job, url)
 
         # A long employer timeout must not stop the remainder of the backup list.
         with ThreadPoolExecutor(max_workers=min(3, self.concurrency)) as pool:
@@ -332,24 +336,30 @@ class Monitor:
             for future in as_completed(pending):
                 job = pending[future]
                 try:
-                    if future.result():
-                        jobs[job.fingerprint] = job
+                    if checked := future.result():
+                        jobs[job.fingerprint] = checked
                 except Exception as error:
                     errors.append(f"{job.url}: degree check failed: {error}")
 
-    def _eligible(self, source: Source, job: Job, search_url: str) -> bool:
+    def _verified_job(self, source: Source, job: Job, search_url: str) -> Job | None:
         if not source.require_early_career:
-            return self._bachelors_eligible(job, search_url)
+            return job if self._bachelors_eligible(job, search_url) else None
         if not self.role_filter.allows_bachelors("", job.title):
-            return False
+            return None
         try:
             if source.id in {"meta", "microsoft"} and source.render:
                 detail = eligibility._job_text(self.browser.fetch(job.url).text, job.url)
             else:
                 detail = eligibility.read_description(self.client, job, search_url)
         except eligibility.PostingClosed:
-            return False
-        return eligibility.eligible(self.role_filter, job.title, detail)
+            return None
+        if not eligibility.eligible(self.role_filter, job.title, detail):
+            return None
+        if INTERNSHIP.search(job.title) and eligibility.requires_later_enrolment(
+            eligibility.plain(detail), self.role_filter.target_year
+        ):
+            return replace(job, enrollment_note="Check return-to-school or graduation date requirement.")
+        return job
 
     def _bachelors_eligible(self, job: Job, search_url: str) -> bool:
         if not self.role_filter.allows_bachelors("", title=job.title):

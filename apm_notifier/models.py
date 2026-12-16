@@ -136,6 +136,7 @@ class Job:
     requirements: str = ""
     requisition_id: str = ""
     detail_url: str = ""
+    enrollment_note: str = ""
 
     @property
     def role_key(self) -> tuple[str, str]:

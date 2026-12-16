@@ -283,12 +283,14 @@ _EARLY = re.compile(
 )
 
 
-def _requires_later_enrolment(text: str, year: int) -> bool:
+def requires_later_enrolment(text: str, year: int) -> bool:
     """Check explicit conditions for students who must still be in school after summer."""
     for line in re.split(r"\n+|[.!?;]\s+", text):
         if _OPTIONAL.search(line) or re.search(r"\b(?:ideally|recent graduates?|graduated in)\b", line, re.I):
             continue
         if re.search(
+            r"\b(?:expected )?graduation (?:date )?(?:after|following) (?:the |this |your )?(?:summer|internship|work term)|"
+            r"\b(?:return(?:ing)? to (?:school|university|college)|remain(?:ing)? enrolled) (?:at|upon) (?:the )?completion|"
             r"\b(?:return(?:ing)? to (?:school|college|university|an? (?:degree|academic) program)"
             r".{0,55}(?:after|following)|(?:semester|term|quarter).{0,16}(?:left|remaining).{0,22}(?:after|following)|"
             r"(?:after|at the end of|following) (?:the |this |your )?(?:internship|work term).{0,50}"
@@ -356,13 +358,16 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
         ):
             return False
     if internship:
-        if _requires_later_enrolment(text, roles.target_year):
-            return False
         if re.search(r"\b(?:[6-9]|1[0-9])[- ]months? (?:industrial )?(?:internship|co-op|placement)\b|"
                      r"\b(?:internship|co-op|placement)(?: (?:duration|length))?[: -]+(?:[6-9]|1[0-9])[- ]months?\b|"
                      r"\b(?:industrial placement year|year[- ]long (?:placement|internship))\b", title + "\n" + text, re.I):
             return False
-        terms = re.findall(r"\bsummer (20\d\d)\b", title + " " + text, re.I)
+        # A later graduation season isn't the internship's work term.
+        term_text = re.sub(
+            r"\b(?:graduat(?:e|ing|ion(?: date)?)|class of)\s*"
+            r"(?:(?:of|between|in|after|from|:)\s*)?summer 20\d\d\b", "", text, flags=re.I,
+        )
+        terms = re.findall(r"\bsummer (20\d\d)\b", title + " " + term_text, re.I)
         if terms and str(roles.target_year) not in terms:
             return False
         if re.search(r"\binternship \(?part[ -]time\b", text, re.I) and not re.search(r"\bsummer\b", title + text, re.I):
