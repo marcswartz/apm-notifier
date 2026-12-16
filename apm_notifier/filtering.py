@@ -40,6 +40,10 @@ GROWTH_PRODUCT_MANAGER = re.compile(
     r"\bproduct\s+manager\b.{0,60}\bgrowth\b)",
     re.IGNORECASE,
 )
+GENERAL_PRODUCT_ROLE = re.compile(
+    r"\bproduct\s+(?:manager|management)\b(?=\s*(?:$|[,:(/\-]))",
+    re.IGNORECASE,
+)
 MARKETING_ROLE = re.compile(r"\b(?:marketing|campaigns?|advertising|ads|growth)\b", re.IGNORECASE)
 GRADUATE_ACCOUNT_ROLE = re.compile(r"\baccount\s+(?:manager|management|strategist)\b", re.IGNORECASE)
 ENTRY_LEVEL_MARKETING = re.compile(
@@ -264,6 +268,7 @@ class RoleFilter:
         include_adjacent_marketing: bool = False,
         include_growth_product_roles: bool = False,
         include_product_specialists: bool = True,
+        include_general_product_roles: bool = False,
     ) -> bool:
         candidate = re.sub(r"[\u2010-\u2015]", "-", normalize_space(title))
         if len(candidate) < 5 or len(candidate) > 220:
@@ -309,6 +314,7 @@ class RoleFilter:
         growth_product_role = bool(
             include_growth_product_roles and GROWTH_PRODUCT_MANAGER.search(candidate)
         )
+        general_product_role = include_general_product_roles and GENERAL_PRODUCT_ROLE.search(candidate)
         product_specialist = bool(include_product_specialists and PRODUCT_SPECIALIST.search(candidate))
         if (
             not early_career
@@ -316,6 +322,7 @@ class RoleFilter:
             and not adjacent_marketing
             and not product_development_program
             and not growth_product_role
+            and not general_product_role
             and not product_specialist
         ):
             return False

@@ -165,6 +165,8 @@ def load_sources(path: Path) -> tuple[Source, ...]:
                 request_bodies=request_bodies,
                 verify_job_links=bool(item.get("verify_job_links", False)),
                 verify_graduate_education=bool(item.get("verify_graduate_education", False)),
+                verify_all_education=bool(item.get("verify_all_education", False)),
+                include_general_product_roles=bool(item.get("include_general_product_roles", False)),
                 include_adjacent_marketing=bool(item.get("include_adjacent_marketing", False)),
                 include_growth_product_roles=bool(
                     item.get("include_growth_product_roles", False)

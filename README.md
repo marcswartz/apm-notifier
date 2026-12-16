@@ -7,12 +7,12 @@ APM Notifier watches official company career searches and sends a one-time phone
 - Non-senior Product Management specialist, analyst, and coordinator roles across monitored companies
 - Product Manager / Product Management internship or co-op
 - Technical or Growth Product Manager internship
-- Non-senior Growth Product Manager roles at Anthropic and OpenAI
+- Non-senior Growth Product Manager roles at Anthropic and OpenAI, plus general Product Manager and Product Management roles at Cloudflare, Shopify and EA Sports
 - Product Marketing or Product Marketing Manager internship
 - Summer marketing internships and junior marketing associate/analyst/specialist/coordinator roles; graduate campaign, advertising, growth, and account roles
   at the requested companies
 
-The configuration monitors 52 career feeds and job-network targets, including Revolut, Figma, Questrade, Google, Meta, Amazon, Microsoft, Apple, TikTok, Autodesk Canada-wide, Anthropic, Coinbase, DoorDash, Duolingo, Electronic Arts, Instacart, LinkedIn, Lyft, Reddit, Robinhood, Shopify, Snap, Spotify, Square/Block, Visa, Zynga, NVIDIA, Mastercard, Wealthsimple, OpenAI, Lime, Stripe, Uber, Airbnb, Adobe, and several others. Wellfound is present but disabled because its job pages require an interactive session. A separate [new-grad community tracker](https://github.com/SimplifyJobs/New-Grad-Positions), with live employer-link verification, and the US-wide [Summer 2027 community tracker](https://github.com/sndsh404/summer-2027-internships) are monitored as independent back-checks, so matching roles from companies outside that fixed list can also be detected. The original target list was seeded from the [Extern Summer 2027 PM guide](https://www.extern.com/post/product-management-internships-summer-2027-guide).
+The configuration monitors 53 career feeds and job-network targets, including Revolut, Figma, Questrade, Google, Meta, Amazon, Microsoft, Apple, TikTok, Autodesk Canada-wide, Anthropic, Coinbase, DoorDash, Duolingo, Electronic Arts (including EA Sports), Cloudflare, Instacart, LinkedIn, Lyft, Reddit, Robinhood, Shopify, Snap, Spotify, Square/Block, Visa, Zynga, NVIDIA, Mastercard, Wealthsimple, OpenAI, Lime, Stripe, Uber, Airbnb, Adobe, and several others. Wellfound is present but disabled because its job pages require an interactive session. A separate [new-grad community tracker](https://github.com/SimplifyJobs/New-Grad-Positions), with live employer-link verification, and the US-wide [Summer 2027 community tracker](https://github.com/sndsh404/summer-2027-internships) are monitored as independent back-checks, so matching roles from companies outside that fixed list can also be detected. The original target list was seeded from the [Extern Summer 2027 PM guide](https://www.extern.com/post/product-management-internships-summer-2027-guide).
 
 ## What it does
 
@@ -27,7 +27,7 @@ The configuration monitors 52 career feeds and job-network targets, including Re
 - Rejects non-summer internships, while allowing full-time graduate cohorts that start in fall, winter, or spring.
 - Only alerts for roles with a recognizable US, Canadian, or UK location. Ambiguous `Remote` or missing locations are excluded.
 - Checks official qualifications for graduate matches from configured sources and excludes roles that explicitly require a master's, MBA, or PhD while retaining bachelor's-eligible alternatives.
-- Treats non-senior Growth Product Manager titles at Anthropic and OpenAI as eligible even when they are not labeled as internships or graduate roles; preferred experience language does not suppress them.
+- Checks the full Electronic Arts directory and identifies EA Sports by studio or title. Checks degree requirements for all matches at EA, Cloudflare and Shopify. These searches can include PM roles that ask for prior experience.
 - Stores a fingerprint for every match in SQLite, so a role alerts only once.
 - Retries temporary HTTP failures and checks sources concurrently.
 - Uses headless Chromium only for the few JavaScript-only searches; official JSON/HTML stays on the faster path.
@@ -170,4 +170,4 @@ Deleting the SQLite state intentionally resets deduplication and may alert for e
 
 ## Location filtering
 
-`ALLOWED_COUNTRIES=US,CA,UK` is the default. A posting must identify at least one allowed country, constituent region, province/state, or recognizable city. Multi-location roles qualify when at least one listed location is allowed. Generic `Remote`, worldwide, and missing-location postings are rejected because their eligibility cannot be confirmed.
+`ALLOWED_COUNTRIES=US,CA,UK` is the default. A posting must identify at least one allowed country, constituent region, province/state, or recognizable city. Multi-location roles qualify when at least one listed location is allowed. Shopify’s Americas, North America and NAMER labels qualify when the US or Canada is enabled. Generic `Remote`, worldwide, and missing-location postings are rejected because their eligibility cannot be confirmed.

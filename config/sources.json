@@ -105,16 +105,25 @@
     {
       "id": "ea",
       "name": "Electronic Arts (EA)",
-      "career_url": "https://www.ea.com/careers/early-careers",
+      "career_url": "https://jobs.ea.com/en_US/careers/SearchJobs/",
       "include_adjacent_marketing": true,
+      "paginate": true,
+      "verify_all_education": true,
       "urls": [
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=product%20manager%20intern",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=product%20marketing%20intern",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=associate%20product%20manager",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=marketing%20intern",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=marketing%20specialist",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=marketing%20analyst",
-        "https://jobs.ea.com/en_US/careers/SearchJobs/?search=graduate+product"
+        "https://jobs.ea.com/en_US/careers/SearchJobs/"
+      ]
+    },
+    {
+      "id": "cloudflare",
+      "name": "Cloudflare",
+      "career_url": "https://www.cloudflare.com/careers/jobs/",
+      "include_adjacent_marketing": true,
+      "include_growth_product_roles": true,
+      "include_general_product_roles": true,
+      "verify_all_education": true,
+      "url_template": "https://job-boards.greenhouse.io/cloudflare/jobs/{id}",
+      "urls": [
+        "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
       ]
     },
     {
@@ -122,6 +131,9 @@
       "name": "Shopify",
       "career_url": "https://www.shopify.com/careers/jobs",
       "include_adjacent_marketing": true,
+      "include_growth_product_roles": true,
+      "include_general_product_roles": true,
+      "verify_all_education": true,
       "urls": [
         "https://www.shopify.com/careers/jobs"
       ]

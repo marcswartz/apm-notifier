@@ -9,7 +9,7 @@ import re
 import time
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
-from . import eightfold, partner_boards, phenom
+from . import ea, eightfold, partner_boards, phenom
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
@@ -194,12 +194,17 @@ class Monitor:
                         if source.verify_job_links and not self.client.url_exists(job.url):
                             LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
                             continue
-                        if (
+                        if source.verify_all_education or (
                             source.verify_graduate_education
                             and (source.backup_board or self.role_filter.is_graduate_role(job.title))
                         ):
                             if job.fingerprint not in education_checks:
-                                education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
+                                try:
+                                    education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
+                                except Exception as error:
+                                    # An unavailable detail page shouldn't hide later jobs on the board.
+                                    errors.append(f"{job.url}: degree check failed: {error}")
+                                    continue
                             if not education_checks[job.fingerprint]:
                                 LOGGER.info(
                                     "Skipping postgraduate-only role: %s — %s",
@@ -240,6 +245,15 @@ class Monitor:
             return False
         if job.requirements:
             detail = job.requirements
+        elif urlsplit(search_url).hostname == "boards-api.greenhouse.io" and search_url.endswith("/jobs"):
+            # Read only the posting. Application forms and CSS can contain unrelated degree terms.
+            job_id = urlsplit(job.url).path.rstrip("/").rsplit("/", 1)[-1]
+            if not job_id.isdigit():
+                raise ValueError("Greenhouse omitted the posting ID")
+            posting = json.loads(self.client.fetch(f"{search_url}/{job_id}").text)
+            detail = posting.get("content")
+            if str(posting.get("id")) != job_id or not isinstance(detail, str) or not detail.strip():
+                raise ValueError("Greenhouse job description unavailable for degree check")
         elif (urlsplit(search_url).hostname or "").endswith(".myworkdayjobs.com"):
             # Workday's public job HTML is a shell. Its JSON detail holds the qualifications.
             posting_path = urlsplit(job.url).path.partition("/job/")[2]
@@ -255,6 +269,9 @@ class Monitor:
         return self.role_filter.allows_bachelors(detail, title=job.title)
 
     def _source_responses(self, source: Source, index: int, url: str) -> Iterator[FetchResult]:
+        if source.id == "ea" and source.paginate:
+            yield from ea.search_pages(self.client, url)
+            return
         body = source.request_bodies[index] if source.request_bodies else ""
         previous_pages: set[str] = set()
         total: int | None = None

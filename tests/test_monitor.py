@@ -63,6 +63,33 @@ class GraduateClient:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_greenhouse_uses_job_descriptions_and_keeps_scanning_after_a_failed_detail(self) -> None:
+        board = "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
+        source = Source("cloudflare", "Cloudflare", (board,), "https://www.cloudflare.com/careers/",
+                        url_template="https://job-boards.greenhouse.io/cloudflare/jobs/{id}", verify_all_education=True)
+
+        def fetch(url, *args, **kwargs):
+            if url == board:
+                payload = {"jobs": [{"id": n, "title": "Product Manager Intern", "location": "Austin, US"}
+                                    for n in (1, 2, 3)]}
+            elif url == board + "/1":
+                raise ValueError("page unavailable")
+            elif url == board + "/2":
+                payload = {"id": 2, "content": "Currently pursuing a degree (Bachelor's or Master's)."}
+            elif url == board + "/3":
+                payload = {"id": 3, "content": "Required qualifications: MBA required."}
+            else:
+                raise AssertionError("Expected the structured posting instead of the application form")
+            return FetchResult(url, url, "application/json", json.dumps(payload))
+
+        client = FakeClient()
+        monitor = Monitor((source,), client, RoleFilter(2027, (2026,)), None, None, 1, False)
+        with patch.object(client, "fetch", side_effect=fetch):
+            result = monitor._check_source(source)
+        self.assertFalse(result.succeeded)
+        self.assertIn("page unavailable", result.errors[0])
+        self.assertEqual([job.url for job in result.jobs], ["https://job-boards.greenhouse.io/cloudflare/jobs/2"])
+
     def test_primary_failure_checks_backup_and_only_counts_complete_coverage_as_healthy(self) -> None:
         for board, complete in (("phenom", True), ("visa-linkedin", False)):
             with self.subTest(board=board):

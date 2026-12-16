@@ -62,6 +62,9 @@ class SaveEnvironmentTests(unittest.TestCase):
         sources = load_sources(project_root / "config" / "sources.json")
         by_id = {source.id: source for source in sources}
         requested = {
+            "ea",
+            "shopify",
+            "cloudflare",
             "autodesk-canada",
             "coinbase",
             "doordash",
@@ -97,7 +100,7 @@ class SaveEnvironmentTests(unittest.TestCase):
         self.assertTrue(by_id["questrade"].paginate)
         self.assertIn("revolut", by_id)
         self.assertIn("newgrad-community-backcheck", by_id)
-        self.assertEqual(len(sources), 52)
+        self.assertEqual(len(sources), 53)
 
 
 if __name__ == "__main__":

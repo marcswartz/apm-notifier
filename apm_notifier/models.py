@@ -55,6 +55,10 @@ def posting_key(company: str, url: str, requisition_id: str = "") -> tuple[str, 
     """Match employer requisitions across boards without merging jobs by title."""
     if not requisition_id:
         parts = urlsplit(url)
+        if parts.hostname in {"boards.greenhouse.io", "job-boards.greenhouse.io"}:
+            match = re.fullmatch(r"/cloudflare/jobs/(\d+)/?", parts.path)
+            if match:
+                return normalize_space(company).casefold(), f"cloudflare:{match[1]}"
         pattern = _WORKDAY_REQUISITIONS.get(parts.hostname or "")
         if pattern and (match := re.search(rf"_({pattern})(?:-\d+)?/?$", parts.path, re.I)):
             requisition_id = match.group(1)
@@ -82,6 +86,8 @@ class Source:
     paginate: bool = False
     priority: bool = False
     backup_board: str = ""
+    include_general_product_roles: bool = False
+    verify_all_education: bool = False
 
 
 @dataclass(frozen=True)

@@ -1,12 +1,63 @@
 import json
+from pathlib import Path
 import unittest
 
+from apm_notifier.config import load_sources
 from apm_notifier.extract import extract_jobs, response_has_job_signal
 from apm_notifier.filtering import RoleFilter
-from apm_notifier.models import Source
+from apm_notifier.models import Job, Source
 
 
 class ExtractJobsTests(unittest.TestCase):
+    def test_cloudflare_hybrid_posting_uses_city_metadata_and_one_greenhouse_identity(self):
+        sources = load_sources(Path(__file__).resolve().parents[1] / "config/sources.json")
+        source = next(s for s in sources if s.id == "cloudflare")
+        title = "Product Manager, Self-serve Growth"
+
+        def role(job_id, cities, name=title):
+            return {
+                "id": job_id, "title": name, "location": {"name": "Hybrid"},
+                "metadata": [{"name": "Job Posting Location", "value": cities}],
+            }
+
+        data = {"jobs": [
+            role(8406966, ["Austin, US", "San Francisco, US"]),
+            role(2, ["Lisbon, PT"]),
+            role(3, ["Austin, US"], "Senior Product Manager, Growth"),
+        ]}
+        jobs = extract_jobs(json.dumps(data), "application/json", source, source.urls[0], self.filter)
+        self.assertEqual(len(jobs), 1)
+        self.assertIn("Austin", jobs[0].location)
+        self.assertIn("San Francisco", jobs[0].location)
+        old_link = "https://boards.greenhouse.io/cloudflare/jobs/8406966?gh_jid=8406966"
+        self.assertEqual(jobs[0].role_key, Job("backcheck", "Cloudflare", title, old_link).role_key)
+
+    def test_shopify_americas_roles_keep_the_location_and_seniority_limits(self):
+        sources = load_sources(Path(__file__).resolve().parents[1] / "config/sources.json")
+        source = next(s for s in sources if s.id == "shopify")
+
+        def directory(title, location):
+            data = [{"loaderData": 1}, {"($locale)/careers/jobs": 2}, {"roles": 3}, [4],
+                    {"title": 5, "locations": 6, "href": 7}, title, [8], "/careers/product-management_uuid", location]
+            return f"<script>window.__reactRouterContext.streamController.enqueue({json.dumps(json.dumps(data))});</script>"
+
+        for name, place, matches in (
+            ("Product Management", "Remote - Americas", True),
+            ("Product Management (Americas)", "NAMER", True),
+            ("Product Manager, Growth", "Remote - North America", True),
+            ("Senior Product Manager", "Remote - Americas", False),
+            ("Product Manager II", "Remote - Americas", False),
+            ("Product Management", "Remote - Latin America", False),
+            ("Product Management", "Remote", False),
+            ("Product Management", "Remote - EMEA", False),
+        ):
+            with self.subTest(title=name, location=place):
+                jobs = extract_jobs(directory(name, place), "text/html", source, source.urls[0], self.filter)
+                self.assertEqual(bool(jobs), matches)
+        uk = RoleFilter(2027, (2026,), ("UK",))
+        self.assertFalse(extract_jobs(directory("Product Management", "Remote - Americas"),
+                                      "text/html", source, source.urls[0], uk))
+
     def test_api_failure_with_null_jobs_is_not_a_healthy_zero(self) -> None:
         self.assertFalse(response_has_job_signal('{"data":{"jobs":null},"errors":[{"message":"404"}]}', "application/json"))
         self.assertTrue(response_has_job_signal('{"data":{"jobs":[]}}', "application/json"))

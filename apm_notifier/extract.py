@@ -161,6 +161,7 @@ def _matches_title(role_filter: RoleFilter, title: str, source: Source) -> bool:
         title,
         include_adjacent_marketing=source.include_adjacent_marketing,
         include_growth_product_roles=source.include_growth_product_roles,
+        include_general_product_roles=source.include_general_product_roles,
         include_product_specialists=source.include_product_specialists,
     )
 
@@ -185,10 +186,15 @@ def _jobs_from_json(
         if not url:
             # A shared career URL would collapse distinct job IDs in alert history.
             continue
-        location = "; ".join(dict.fromkeys(
-            _location_text(item[key]) for key in LOCATION_KEYS
-            if key in item and _location_text(item[key])
-        ))
+        locations = [_location_text(item[key]) for key in LOCATION_KEYS if key in item]
+        # Greenhouse can put just the work arrangement in the main location.
+        metadata = item.get("metadata")
+        if isinstance(metadata, list):
+            locations.extend(
+                _location_text(field.get("value")) for field in metadata
+                if isinstance(field, dict) and field.get("name") == "Job Posting Location"
+            )
+        location = "; ".join(dict.fromkeys(filter(None, locations)))
         # Workday cards may say "2 Locations" while the job URL names an office.
         if not role_filter.matches_location(location, title) and "myworkdayjobs.com" in urlsplit(base_url).netloc:
             office = re.search(r"/job/([^/]+)/", url)
@@ -923,26 +929,37 @@ def _jobs_from_google_init_data(
 
 
 class EAJobCardParser(HTMLParser):
-    """Extract title and location from Electronic Arts' Avature result cards."""
+    """Read EA's studio, all listed offices, and the Avature directory controls."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.cards: list[tuple[str, str, str]] = []
+        self.cards: list[tuple[str, str, str, str]] = []
+        self.total: int | None = None
+        self.next_href = ""
         self._in_card = False
         self._in_title = False
         self._in_location = False
+        self._in_department = False
         self._href = ""
         self._title_parts: list[str] = []
         self._location_parts: list[str] = []
+        self._department_parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {key.casefold(): value or "" for key, value in attrs}
         classes = attributes.get("class", "").split()
-        if tag.casefold() == "article" and "article--result" in classes:
+        if "list-controls__text__legend" in classes:
+            count = re.fullmatch(r"([\d,]+) results?", attributes.get("aria-label", ""), re.I)
+            if count:
+                self.total = int(count[1].replace(",", ""))
+        elif tag == "a" and "paginationNextLink" in classes:
+            self.next_href = attributes.get("href", "")
+        elif tag.casefold() == "article" and "article--result" in classes:
             self._in_card = True
             self._href = ""
             self._title_parts = []
             self._location_parts = []
+            self._department_parts = []
         elif (
             self._in_card
             and tag.casefold() == "a"
@@ -951,26 +968,38 @@ class EAJobCardParser(HTMLParser):
         ):
             self._href = attributes["href"]
             self._in_title = True
-        elif self._in_card and tag.casefold() == "span" and "list-item-location" in classes:
-            self._in_location = True
+        elif self._in_card and tag == "span":
+            self._in_location = "list-item-location" in classes or any(
+                re.fullmatch(r"list-item-\d+", name) for name in classes
+            )
+            self._in_department = "list-item-department" in classes
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
             self._title_parts.append(data)
         if self._in_location:
-            self._location_parts.append(data)
+            location = normalize_space(data)
+            if location:
+                self._location_parts.append(location)
+        if self._in_department:
+            self._department_parts.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if tag.casefold() == "a" and self._in_title:
             self._in_title = False
-        elif tag.casefold() == "span" and self._in_location:
+        elif tag == "span":
             self._in_location = False
+            self._in_department = False
         elif tag.casefold() == "article" and self._in_card:
             title = normalize_space(" ".join(self._title_parts))
-            location = normalize_space(" ".join(self._location_parts))
+            location = "; ".join(dict.fromkeys(self._location_parts))
+            department = normalize_space(" ".join(self._department_parts))
             if self._href and title:
-                self.cards.append((title, location, self._href))
+                self.cards.append((title, location, self._href, department))
             self._in_card = False
+
+
+EA_SPORTS = re.compile(r"\bEA\s+(?:Studios\s*[-–—]\s*)?Sports\b", re.I)
 
 
 def _jobs_from_ea_cards(
@@ -989,8 +1018,14 @@ def _jobs_from_ea_cards(
             url=urljoin(base_url, href),
             location=location,
         )
-        for title, location, href in parser.cards
-        if _matches_title(role_filter, title, source)
+        for title, location, href, department in parser.cards
+        if role_filter.matches(
+            title,
+            include_adjacent_marketing=source.include_adjacent_marketing,
+            include_product_specialists=source.include_product_specialists,
+            include_growth_product_roles=source.include_growth_product_roles,
+            include_general_product_roles=bool(EA_SPORTS.search(department) or EA_SPORTS.search(title)),
+        )
         and role_filter.matches_location(location, title)
     ]
 
@@ -998,6 +1033,22 @@ def _jobs_from_ea_cards(
 SHOPIFY_ROUTER_CHUNK = re.compile(
     r'window\.__reactRouterContext\.streamController\.enqueue\(("(?:\\.|[^"\\])*")\);'
 )
+SHOPIFY_AMERICAS = re.compile(
+    r"(?:remote\s*[-–—,:]?\s*)?(?:Americas|North America|NAMER)(?:\s*\(remote\))?", re.I
+)
+
+
+def _shopify_location_matches(role_filter: RoleFilter, location: str, title: str) -> bool:
+    if role_filter.matches_location(location, title):
+        return True
+    if not {"US", "CA"}.intersection(role_filter.allowed_countries):
+        return False
+    if any(SHOPIFY_AMERICAS.fullmatch(part.strip()) for part in location.split(";")):
+        return True
+    # Some Shopify board variants include the region in the title alone.
+    return location.casefold() in {"", "remote"} and bool(
+        re.search(r"\((?:Americas|North America|NAMER)\)\s*$", title, re.I)
+    )
 
 
 def _hydrate_devalue(payload: Any) -> Any:
@@ -1148,7 +1199,7 @@ def extract_jobs(
         if "google.com/about/careers/applications/jobs/results" in base_url:
             jobs.extend(_jobs_from_google_init_data(text, source, role_filter))
         if "jobs.ea.com" in base_url:
-            jobs.extend(_jobs_from_ea_cards(text, source, base_url, role_filter))
+            return tuple(_jobs_from_ea_cards(text, source, base_url, role_filter))
         if "shopify.com/careers" in base_url:
             postings = _shopify_postings(text)
             if postings is not None:
@@ -1157,7 +1208,7 @@ def extract_jobs(
                     Job(source.id, source.name, title, urljoin(base_url, href), location)
                     for title, location, href in postings
                     if _matches_title(role_filter, title, source)
-                    and role_filter.matches_location(location, title)
+                    and _shopify_location_matches(role_filter, location, title)
                 )
         if "linkedin.com/jobs-guest/" in base_url:
             jobs.extend(_jobs_from_linkedin_cards(text, source, base_url, role_filter))
@@ -1173,8 +1224,6 @@ def extract_jobs(
         parser.feed(text)
         for href, label in parser.anchors:
             if "metacareers.com" in base_url and "/profile/job_details/" in href:
-                continue
-            if "jobs.ea.com" in base_url and "/jobdetail/" in href.casefold():
                 continue
             if "lifeattiktok.com" in base_url and NUMERIC_SEARCH_HREF.search(href):
                 continue
