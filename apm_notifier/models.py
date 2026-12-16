@@ -64,6 +64,18 @@ def posting_key(company: str, url: str, requisition_id: str = "") -> tuple[str, 
     """Match employer requisitions across boards without merging jobs by title."""
     if not requisition_id:
         parts = urlsplit(url)
+        if parts.hostname in {"www.amazon.jobs", "amazon.jobs"}:
+            if match := re.search(r"/jobs/(\d+)(?:/|$)", parts.path):
+                requisition_id = match[1]
+        if parts.hostname in {"boards.greenhouse.io", "job-boards.greenhouse.io"}:
+            if match := re.fullmatch(r"/(?!cloudflare/)[\w-]+/jobs/(\d+)/?", parts.path):
+                requisition_id = match[1]
+        if parts.hostname == "stripe.com":
+            requisition_id = dict(parse_qsl(parts.query)).get("gh_jid", "")
+        if parts.hostname == "block.xyz" and parts.scheme == "http":
+            url = urlunsplit(parts._replace(scheme="https"))
+        if parts.hostname == "careers.walmart.com" and re.fullmatch(r"[A-Z]+-\d+", parts.fragment):
+            requisition_id = parts.fragment
         if normalize_space(company).casefold() == "revolut":
             if parts.hostname == "uk.linkedin.com":
                 ad = re.fullmatch(r"/jobs/view/(?:[^/]+-)?(\d+)/?", parts.path)
@@ -110,6 +122,7 @@ class Source:
     include_general_product_roles: bool = False
     verify_all_education: bool = False
     job_board: str = ""
+    require_early_career: bool = False
 
 
 @dataclass(frozen=True)
@@ -122,6 +135,7 @@ class Job:
     discovered_at: str = field(default_factory=utc_now)
     requirements: str = ""
     requisition_id: str = ""
+    detail_url: str = ""
 
     @property
     def role_key(self) -> tuple[str, str]:

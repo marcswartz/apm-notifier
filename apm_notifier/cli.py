@@ -22,7 +22,7 @@ from .state import StateStore
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="apm-notifier",
-        description="Monitor company career pages for APM, PM intern, and product marketing intern roles.",
+        description="Monitor graduate and summer roles in product, growth, marketing and go-to-market.",
     )
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -177,6 +177,8 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 return 0
             monitor = _monitor(settings, store)
+            if arguments.command == "run":
+                monitor.client.cache_dir = settings.state_path.parent
             if arguments.command == "check":
                 summary = monitor.run_once(dry_run=True)
                 return 0 if summary.sources_ok else 1

@@ -137,7 +137,7 @@ class StateStore:
     def pending_jobs(self) -> tuple[Job, ...]:
         rows = self.connection.execute(
             """
-            SELECT source_id, company, title, url, location, first_seen_at
+            SELECT source_id, company, title, url, location, first_seen_at, requisition_id
             FROM jobs WHERE notified_at IS NULL ORDER BY first_seen_at, company, title
             """
         ).fetchall()
@@ -149,6 +149,7 @@ class StateStore:
                 url=row["url"],
                 location=row["location"],
                 discovered_at=row["first_seen_at"],
+                requisition_id=row["requisition_id"],
             )
             for row in rows
         )

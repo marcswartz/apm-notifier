@@ -179,6 +179,7 @@ def load_sources(path: Path) -> tuple[Source, ...]:
                 priority=bool(item.get("priority", False)),
                 backup_board=str(item.get("backup_board", "")),
                 job_board=job_board,
+                require_early_career=bool(item.get("require_early_career", False)),
             )
         )
     return tuple(source for source in sources if source.enabled)

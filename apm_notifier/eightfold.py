@@ -79,7 +79,8 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
             locations = list(dict.fromkeys(x for x in offices if x.rsplit(",", 1)[-1].strip() in countries))
             if not locations:
                 continue
-            if source.verify_graduate_education:
+            description = ""
+            if source.verify_graduate_education or source.verify_all_education:
                 if not role_filter.allows_bachelors("", title):
                     continue
                 params = urlencode({"domain": domain, "position_id": position_id, "hl": "en"})
@@ -89,10 +90,11 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
                         or posting.get("atsJobId") != row["atsJobId"]
                         or not isinstance(posting.get("jobDescription"), str) or not posting["jobDescription"].strip()):
                     raise ValueError(f"{domain} careers page omitted qualifications for {row['atsJobId']}")
-                if not role_filter.allows_bachelors(posting["jobDescription"], title):
+                description = posting["jobDescription"]
+                if not role_filter.allows_bachelors(description, title):
                     continue
             matches.append(Job(
                 source.id, source.name, title, f"https://jobs.{domain}/careers/job/{position_id}",
-                "; ".join(locations), requisition_id=row["atsJobId"],
+                "; ".join(locations), requirements=description, requisition_id=row["atsJobId"],
             ))
     return tuple(matches)

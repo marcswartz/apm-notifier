@@ -15,7 +15,7 @@ EXPLICIT_EARLY_CAREER = re.compile(
     re.IGNORECASE,
 )
 GRADUATE_MARKER = re.compile(
-    r"\b(?:graduates?|new[ -]grads?|new[ -]college[ -]grads?)\b",
+    r"\b(?:graduates?|grads?|new[ -]grads?|new[ -]college[ -]grads?|university[ -]hire|campus[ -]hire)\b",
     re.IGNORECASE,
 )
 EARLY_CAREER_MARKER = re.compile(
@@ -44,7 +44,17 @@ GENERAL_PRODUCT_ROLE = re.compile(
     r"\bproduct\s+(?:manager|management)\b(?=\s*(?:$|[,:(/\-]))",
     re.IGNORECASE,
 )
-MARKETING_ROLE = re.compile(r"\b(?:marketing|campaigns?|advertising|ads|growth)\b", re.IGNORECASE)
+MARKETING_ROLE = re.compile(
+    r"\b(?:marketing|marketer|campaigns?|advertising|ads|growth|go[\s-]*to[\s-]*market|gtm)\b", re.I,
+)
+JUNIOR_FUNCTION = re.compile(r"\b(?:analyst|specialist|associate|coordinator|assistant|trainee|rep(?:resentative)?|level 1)\b", re.I)
+PRODUCT_PROGRAM = re.compile(r"\b(?:APM|APMM|product development program(?:me)?|product rotation(?:al)?)\b", re.I)
+PRODUCT_FAMILY = re.compile(r"\bproduct\b", re.I)
+NON_TARGET = re.compile(
+    r"\b(?:executive assistant|assistant to|counsel|attorney|recruiter|finance manager|"
+    r"accountant|risk specialist|security analyst|product (?:security|regulatory|privacy)|data science|research scientist|product design|software development|"
+    r"director|people partner|sales manager|human resources|legal|procurement|engineering|technician)\b", re.I,
+)
 GRADUATE_ACCOUNT_ROLE = re.compile(r"\baccount\s+(?:manager|management|strategist)\b", re.IGNORECASE)
 ENTRY_LEVEL_MARKETING = re.compile(
     r"(?:\b(?:associate|analyst|specialist|coordinator|graduate)\b(?:\W+\w+){0,3}\W+marketing\b|"
@@ -60,13 +70,13 @@ UNRELATED_JOB_FUNCTION = re.compile(
     r"\b(?:engineering|design)\s+(?:(?:project|program)\s+)?(?:intern(?:ship)?|graduates?)\b",
     re.IGNORECASE,
 )
-INTERNSHIP = re.compile(r"\b(?:intern(?:ship)?|co[ -]?op)\b", re.IGNORECASE)
+INTERNSHIP = re.compile(r"\b(?:intern(?:ship)?s?|co[ -]?ops?)\b", re.IGNORECASE)
 PRODUCT_DEVELOPMENT_PROGRAM = re.compile(
     r"\bproduct\s+development\s+internship\s+program\b",
     re.IGNORECASE,
 )
 NEGATIVE_SENIORITY = re.compile(
-    r"\b(?:senior|sr\.?|staff|principal|director|head|lead|vice president|vp)\b",
+    r"\b(?:senior|sr\.?|staff|principal|director|head|lead|vice president|vp|supervisor|expert)\b",
     re.IGNORECASE,
 )
 NON_SUMMER_TERM = re.compile(r"\b(?:fall|autumn|winter|spring)\b", re.IGNORECASE)
@@ -75,7 +85,7 @@ ADVANCED_DEGREE = re.compile(
     r"\b(?:master(?:'s|s)(?:\s+degree)?|master\s+(?:degree|of\s+\w+)|mba|m\.?\s?sc\.?|"
     r"m\.?\s?s\b(?!\.?\s+(?:office|excel|word|powerpoint|outlook|teams|access|project|"
     r"sql|windows|azure|dynamics|power\s*bi)\b)\.?|"
-    r"ph\.?\s?d\.?|doctorate|doctoral\s+degree)\b",
+    r"ph\.?\s?d\.?|doctorate|doctoral\s+degree|graduate degree|advanced degree|postgraduate degree)\b",
     re.IGNORECASE,
 )
 BACHELORS_ALLOWED = re.compile(
@@ -87,7 +97,7 @@ EDUCATION_REQUIRED = re.compile(
     re.IGNORECASE,
 )
 EDUCATION_PREFERRED = re.compile(
-    r"\b(?:preferred|desirable|optional|nice\s+to\s+have|a\s+plus)\b", re.IGNORECASE
+    r"\b(?:preferred|desirable|optional|nice\s+to\s+have|a\s+plus|not required)\b", re.IGNORECASE
 )
 
 SUPPORTED_COUNTRIES = frozenset({"US", "CA", "UK"})
@@ -269,6 +279,8 @@ class RoleFilter:
         include_growth_product_roles: bool = False,
         include_product_specialists: bool = True,
         include_general_product_roles: bool = False,
+        include_deployment_strategist: bool = False,
+        scan_unlabeled: bool = False,
     ) -> bool:
         candidate = re.sub(r"[\u2010-\u2015]", "-", normalize_space(title))
         if len(candidate) < 5 or len(candidate) > 220:
@@ -277,9 +289,26 @@ class RoleFilter:
         years = {int(value) for value in re.findall(r"\b20\d{2}\b", candidate)}
         if years & self.excluded_years and self.target_year not in years:
             return False
+        if years and min(years) > self.target_year:
+            return False
         if UNRELATED_JOB_FUNCTION.search(candidate):
             return False
+        if INTERNSHIP.search(candidate) and NON_SUMMER_TERM.search(candidate) and not SUMMER_TERM.search(candidate):
+            return False
         graduate = bool(GRADUATE_MARKER.search(candidate))
+        if include_deployment_strategist and re.search(r"\bdeploy(?:ment|ed) strategist\b", candidate, re.I):
+            return graduate and not (NEGATIVE_SENIORITY.search(candidate) or INTERNSHIP.search(candidate))
+        if include_adjacent_marketing and (
+            NON_TARGET.search(candidate) or re.search(r"\b(?:II|III|IV|[Ll][4-9]|[2-9])\s*$", candidate)
+        ):
+            return False
+        if scan_unlabeled and not (NEGATIVE_SENIORITY.search(candidate) or NON_ENTRY_ADJACENT_MARKETING.search(candidate)):
+            # Read a generic title's description when it belongs to a requested
+            # function. The final eligibility gate requires new-grad evidence.
+            if (PRODUCT_ROLE.search(candidate) or MARKETING_ROLE.search(candidate)) and not re.search(
+                r"\b(?:manager|owner|analyst|specialist)\s+(?:II|III|IV|[2-9])\b", candidate, re.I
+            ):
+                return True
         early_career = bool(
             EXPLICIT_EARLY_CAREER.search(candidate)
             or (
@@ -294,9 +323,6 @@ class RoleFilter:
             )
         )
         internship = bool(INTERNSHIP.search(candidate) and PRODUCT_ROLE.search(candidate))
-        # Seasonal limits apply to internships, not full-time graduate cohorts.
-        if INTERNSHIP.search(candidate) and NON_SUMMER_TERM.search(candidate) and not SUMMER_TERM.search(candidate):
-            return False
         adjacent_marketing = bool(
             include_adjacent_marketing
             and not NON_ENTRY_ADJACENT_MARKETING.search(candidate)
@@ -305,8 +331,14 @@ class RoleFilter:
                 or ENTRY_LEVEL_MARKETING.search(candidate)
                 or (
                     MARKETING_ROLE.search(candidate)
-                    and (graduate or EARLY_CAREER_MARKER.search(candidate))
+                    and (graduate or EARLY_CAREER_MARKER.search(candidate) or JUNIOR_FUNCTION.search(candidate)
+                         or bool(re.search(r"\bI\b", candidate)) or self.target_year in years)
                 )
+                or bool(PRODUCT_PROGRAM.search(candidate))
+                or (PRODUCT_FAMILY.search(candidate) and (
+                    graduate or EARLY_CAREER_MARKER.search(candidate) or JUNIOR_FUNCTION.search(candidate)
+                    or INTERNSHIP.search(candidate) or (self.target_year in years and PRODUCT_ROLE.search(candidate))
+                ))
                 or (graduate and GRADUATE_ACCOUNT_ROLE.search(candidate))
             )
         )
@@ -360,11 +392,11 @@ class RoleFilter:
         readable = re.sub(r"<[^>]+>", " ", readable)
         readable = re.sub(r"\n\s*[-*\u2022]\s*", "\n\n", readable)
         readable = re.sub(r"(?<!\n)\n(?!\n)", " ", readable)
-        start = re.search(r"\b(?:minimum|basic|required)\s+qualifications\b|\brequirements\b", readable, re.IGNORECASE)
+        start = re.search(r"\b(?:minimum|basic|required)\s+qualifications?\b|\brequirements\b", readable, re.IGNORECASE)
         within_minimums = start is not None
         if start:
             readable = readable[start.end() : start.end() + 8_000]
-        preferred = re.search(r"\bpreferred\s+qualifications\b|\bnice\s+to\s+have\b", readable, re.IGNORECASE)
+        preferred = re.search(r"\bpreferred\s+qualifications?\b|\bnice\s+to\s+have\b", readable, re.IGNORECASE)
         if preferred:
             readable = readable[: preferred.start()]
         # Avoid treating abbreviation dots as sentence endings.
@@ -381,6 +413,10 @@ class RoleFilter:
                     continue
                 bachelor = BACHELORS_ALLOWED.search(clause)
                 if bachelor:
+                    if (re.search(r",\s*(?:or|and/or)\b", clause, re.I)
+                            and re.search(r"(?:bachelor(?:'s|s)?|undergraduate)[^,]{0,15},", clause, re.I)
+                            and not re.search(r"\band (?:an? )?(?:master|mba|phd)", clause, re.I)):
+                        continue
                     between = clause[min(bachelor.end(), advanced.end()) : max(bachelor.start(), advanced.start())]
                     # BS/MS and bachelor's or master's qualify; bachelor's AND MBA does not.
                     if re.search(r"\bor\b|/", between, re.IGNORECASE) and not re.search(r"\band\b", between, re.IGNORECASE):
@@ -390,7 +426,7 @@ class RoleFilter:
 
     def matches_location(self, location: str, title: str = "") -> bool:
         """Accept only roles with positive evidence of an allowed country."""
-        location_candidate = normalize_space(location)
+        location_candidate = re.sub(r"\bNew South Wales\b", "NSW", normalize_space(location), flags=re.I)
         title_candidate = normalize_space(title)
         searchable = " | ".join(value for value in (location_candidate, title_candidate) if value)
         for country in self.allowed_countries:

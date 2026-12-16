@@ -1,40 +1,23 @@
 # APM Notifier
 
-APM Notifier watches official company career searches and sends a one-time phone alert when it finds a new:
+The notifier checks **53 employers** for 2027 full-time graduate roles and summer internships. It also checks the public Y Combinator job selections and the [new-grad](https://github.com/SimplifyJobs/New-Grad-Positions) and [summer internship](https://github.com/SimplifyJobs/Summer2027-Internships) community trackers. Wellfound is disabled because the public feed is unavailable. Run `python3 -m apm_notifier sources` to see the configured list.
 
-- Associate, Rotational, Apprentice, Junior, Entry-Level, or Early-Career Product Manager / Product Owner / Product Builder roles
-- Bachelor-eligible Graduate or New Grad Product Manager, Product Strategy, Product Operations, Product Solutions, and Product Marketing roles
-- Non-senior Product Management specialist, analyst, and coordinator roles across monitored companies
-- Product Manager / Product Management internship or co-op
-- Technical or Growth Product Manager internship
-- Non-senior Growth Product Manager roles at Anthropic and OpenAI, plus general Product Manager and Product Management roles at Cloudflare, Shopify and EA Sports
-- Product Marketing or Product Marketing Manager internship
-- Summer marketing internships and junior marketing associate/analyst/specialist/coordinator roles; graduate campaign, advertising, growth, and account roles
-  at the requested companies
+## What qualifies
 
-The configuration monitors 53 career feeds and job-network targets, including Revolut, Figma, Questrade, Google, Meta, Amazon, Microsoft, Apple, TikTok, Autodesk Canada-wide, Anthropic, Coinbase, DoorDash, Duolingo, Electronic Arts (including EA Sports), Cloudflare, Instacart, LinkedIn, Lyft, Reddit, Robinhood, Shopify, Snap, Spotify, Square/Block, Visa, Zynga, NVIDIA, Mastercard, Wealthsimple, OpenAI, Lime, Stripe, Uber, Airbnb, Adobe, and several others. Wellfound is present but disabled because its job pages require an interactive session. A separate [new-grad community tracker](https://github.com/SimplifyJobs/New-Grad-Positions), with live employer-link verification, and the US-wide [Summer 2027 community tracker](https://github.com/sndsh404/summer-2027-internships) are monitored as independent back-checks, so matching roles from companies outside that fixed list can also be detected. The original target list was seeded from the [Extern Summer 2027 PM guide](https://www.extern.com/post/product-management-internships-summer-2027-guide).
+- Each source looks for product, growth, marketing and go-to-market (GTM) roles independently. Palantir also includes new-grad Deployment Strategist listings. Vercel, Oura and Rippling use public employer boards.
+- A graduate or entry-level title, a recognized program, or an explicit early-career qualification is required. Generic manager titles alone don't qualify. The checks reject explicit seniority and required prior experience beyond the new-grad range.
+- Full postings may omit education or list a bachelor's alongside higher degrees. A mandatory postgraduate degree or existing security clearance excludes the role. Being eligible to obtain clearance later is allowed. Unreadable qualifications are held for retry.
+- The year and region filters default to 2027 in the US, Canada and UK. Autodesk retains its Canada-only scope. Internship checks exclude explicit off-season terms, long placements and requirements to continue studying after summer. Listings without a named season can still match when the employer advertises an internship without a conflicting term.
+- These are text filters. Check the application for exact dates, eligible majors, work authorization and other individual requirements.
 
-## What it does
+## How coverage works
 
-- Checks the configured career searches every five minutes by default.
-- Scans every result page for configured Workday, Dayforce and Disney feeds and resolves anonymous Dayforce search sessions.
-- Scans TikTok's official public API across the entire campus feed plus an unrestricted graduate search, with all result pages and no upstream city or job-function exclusions. Local role, year, country, and education filters then select relevant openings.
-- Starts TikTok first and sends its new matches as soon as its scan finishes, without waiting for slower company feeds. Qualifications come directly from the API to avoid extra page fetches.
-- If Workday fails, checks Mastercard and Adobe on their own careers sites and Autodesk Canada and NVIDIA on their public employer directories. Visa has a limited fallback for recent employer postings on LinkedIn. A partial search still triggers a coverage warning.
-- Checks HubSpot Careers and LinkedIn's SmartRecruiters directory across all pages and compares Uber's RSS feed against its careers sitemap. If the IDs differ, the bot checks Uber's plain XML feed too. Unresolved gaps flag incomplete coverage. These checks run independently of LinkedIn's public job search.
-- Checks [Point Nine's Revolut board](https://jobs.pointnine.com/jobs?organization.id=21659) for the newest postings, dedicated graduate and product searches, and the daily sitemap. Alerts use Revolut application links. The board can lag behind Revolut, so a successful scan verifies the mirror only.
-- Keeps distinct postings with the same title separate and reads all provided locations before filtering.
-- Accepts titles mentioning 2027 or no year and rejects explicitly older-year titles.
-- Rejects non-summer internships, while allowing full-time graduate cohorts that start in fall, winter, or spring.
-- Only alerts for roles with a recognizable US, Canadian, or UK location. Ambiguous `Remote` or missing locations are excluded.
-- Checks official qualifications for graduate matches from configured sources and excludes roles that explicitly require a master's, MBA, or PhD while retaining bachelor's-eligible alternatives.
-- Checks the full Electronic Arts directory and identifies EA Sports by studio or title. Checks degree requirements for all matches at EA, Cloudflare and Shopify. These searches can include PM roles that ask for prior experience.
-- Stores a fingerprint for every match in SQLite, so a role alerts only once.
-- Retries temporary HTTP failures and checks sources concurrently.
-- Uses headless Chromium only for the few JavaScript-only searches; official JSON/HTML stays on the faster path.
-- Rejects empty JavaScript career shells instead of counting them as healthy job feeds.
-- Warns after TikTok cannot be fully checked for 15 minutes; other source warnings wait six hours. Repeated outage warnings remain limited to weekly.
-- Keeps undelivered roles pending if your phone notification provider is temporarily down.
+- The cloud schedule requests a scan every five minutes, with an hourly backup. TikTok starts first and can deliver eligible matches while slower boards finish. It checks the entire campus directory and a separate graduate search.
+- Apple and Amazon scan the directory initially and check new postings and rotating older pages thereafter. Capital One and Intuit use their job sitemaps. Google checks its early-career and intern search pages. Oracle checks all pages by country. Meta, Microsoft and Walmart use targeted browser searches whose public results can be limited.
+- Adobe and Mastercard use their public careers directories first, with Workday as fallback. NVIDIA and Autodesk Canada have employer directory backups. Visa's recent LinkedIn postings provide partial coverage during Workday outages. The bot still reports incomplete coverage in that case.
+- Revolut uses [Point Nine’s board](https://jobs.pointnine.com/jobs?organization.id=21659), which can lag the employer. Uber compares its public feeds with the sitemap. The community trackers can include other employers. If an employer page is inaccessible, a matching active copy of the same requisition can supply the full description.
+- Requisition IDs and canonical links preserve deduplication across scans. Telegram groups multiple summer community results with individual links. Undelivered roles must qualify again before retry. A sustained failure triggers a warning after 15 minutes for TikTok or six hours for other sites, with a weekly repeat limit.
+- A successful scan describes the configured pages checked. It cannot guarantee instant discovery of every vacancy. The workflow log reports each source's status separately.
 
 ## Quick start with Docker
 
@@ -154,10 +137,10 @@ Edit [`config/sources.json`](config/sources.json). Each source needs a stable `i
   "id": "example",
   "name": "Example Company",
   "career_url": "https://example.com/careers",
-  "urls": [
-    "https://example.com/careers?query=product%20manager%20intern",
-    "https://example.com/careers?query=product%20marketing%20intern"
-  ]
+  "include_adjacent_marketing": true,
+  "require_early_career": true,
+  "verify_all_education": true,
+  "urls": ["https://example.com/careers/jobs"]
 }
 ```
 

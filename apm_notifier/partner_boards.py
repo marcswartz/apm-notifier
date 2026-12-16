@@ -21,7 +21,7 @@ def _recent_cards(client: HttpClient, country: str) -> Iterator[tuple[str, str, 
         "geoId": GEO_IDS[country],
         "f_TPR": "r604800",
         "sortBy": "DD",
-        "keywords": "product OR marketing OR growth OR campaign",
+        "keywords": "product OR marketing OR growth OR campaign OR GTM OR \"go to market\"",
         "start": 0,
     }
     for _ in range(2):
@@ -74,7 +74,8 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
             employer = detail.get("hiringOrganization")
             if not isinstance(employer, dict) or employer.get("name") != "Visa":
                 continue
-            if source.verify_graduate_education:
+            description = ""
+            if source.verify_graduate_education or source.verify_all_education:
                 description = detail.get("description")
                 if not isinstance(description, str) or not description.strip():
                     raise ValueError("LinkedIn omitted the Visa job description needed to check qualifications")
@@ -86,4 +87,4 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
                 value = identifier.get("value")
                 if isinstance(value, str) and re.fullmatch(r"REF\d+[A-Z]?", value):
                     req = value
-            yield Job(source.id, source.name, title, url, location, requisition_id=req)
+            yield Job(source.id, source.name, title, url, location, requirements=description, requisition_id=req)

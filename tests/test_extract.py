@@ -492,7 +492,8 @@ class ExtractJobsTests(unittest.TestCase):
         )
         self.assertEqual(len(jobs), 1)
         self.assertEqual(jobs[0].location, "Hoboken, NJ")
-        self.assertTrue(jobs[0].url.endswith("#WD-123"))
+        self.assertEqual(jobs[0].url, "https://careers.walmart.com/us/en/jobs/WD-123")
+        self.assertEqual(jobs[0].requisition_id, "WD-123")
 
     def test_extracts_ea_avature_job_card_with_location(self) -> None:
         html = """

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import stat
 import tempfile
@@ -62,6 +63,10 @@ class SaveEnvironmentTests(unittest.TestCase):
         sources = load_sources(project_root / "config" / "sources.json")
         by_id = {source.id: source for source in sources}
         requested = {
+            "palantir",
+            "vercel",
+            "rippling",
+            "oura",
             "ea",
             "shopify",
             "cloudflare",
@@ -95,8 +100,12 @@ class SaveEnvironmentTests(unittest.TestCase):
         mastercard = by_id["mastercard"]
         self.assertTrue(mastercard.include_product_specialists)
         self.assertTrue(mastercard.paginate)
-        self.assertEqual(len(mastercard.request_bodies), 6)
-        self.assertTrue(any('"jobFamilyGroup"' in body for body in mastercard.request_bodies))
+        self.assertEqual(mastercard.backup_board, "phenom")
+        for key in ("mastercard", "adobe", "salesforce", "visa", "nvidia", "autodesk-canada"):
+            body, = by_id[key].request_bodies
+            request = json.loads(body)
+            self.assertEqual(request["searchText"], "")
+            self.assertNotIn("jobFamilyGroup", request["appliedFacets"])
         self.assertTrue(by_id["questrade"].paginate)
         self.assertIn("revolut", by_id)
         for key in ("hubspot", "uber", "linkedin", "revolut"):
@@ -106,7 +115,14 @@ class SaveEnvironmentTests(unittest.TestCase):
             self.assertEqual(len(source.urls), 1)
             self.assertNotIn("linkedin.com/jobs-guest", source.urls[0])
         self.assertIn("newgrad-community-backcheck", by_id)
-        self.assertEqual(len(sources), 53)
+        extras = {"newgrad-community-backcheck", "summer-2027-community-backcheck", "yc-startups"}
+        self.assertTrue(extras <= by_id.keys())
+        self.assertEqual(len(by_id.keys() - extras), 53)
+        for source in sources:
+            with self.subTest(source=source.id):
+                self.assertTrue(source.verify_all_education)
+                self.assertTrue(source.include_adjacent_marketing)
+                self.assertTrue(source.require_early_career)
 
 
 if __name__ == "__main__":

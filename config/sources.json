@@ -1,5 +1,5 @@
 {
-  "source_note": "Seeded from Extern's Summer 2027 PM guide, expanded with additional requested companies, and pointed at official company search/career pages.",
+  "source_note": "Full-time new graduates and summer internships in product, growth, marketing and go-to-market. Read qualifications before alerting.",
   "sources": [
     {
       "id": "revolut",
@@ -9,7 +9,9 @@
       "verify_all_education": true,
       "urls": [
         "https://jobs.pointnine.com/jobs?organization.id=21659"
-      ]
+      ],
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "figma",
@@ -17,13 +19,21 @@
       "career_url": "https://www.figma.com/careers/early-career/",
       "urls": [
         "https://boards-api.greenhouse.io/v1/boards/figma/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "questrade",
       "name": "Questrade",
       "career_url": "https://jobs.dayforcehcm.com/en-US/qfg/CANDIDATEPORTAL",
       "urls": [
+        "https://jobs.dayforcehcm.com/api/geo/qfg/jobposting/search",
+        "https://jobs.dayforcehcm.com/api/geo/qfg/jobposting/search",
+        "https://jobs.dayforcehcm.com/api/geo/qfg/jobposting/search",
+        "https://jobs.dayforcehcm.com/api/geo/qfg/jobposting/search",
         "https://jobs.dayforcehcm.com/api/geo/qfg/jobposting/search"
       ],
       "request_method": "POST",
@@ -40,19 +50,55 @@
           "searchText": "product",
           "paginationStart": 0,
           "distanceUnit": 0
+        },
+        {
+          "clientNamespace": "qfg",
+          "jobBoardCode": "CANDIDATEPORTAL",
+          "cultureCode": "en-US",
+          "searchText": "growth",
+          "paginationStart": 0,
+          "distanceUnit": 0
+        },
+        {
+          "clientNamespace": "qfg",
+          "jobBoardCode": "CANDIDATEPORTAL",
+          "cultureCode": "en-US",
+          "searchText": "marketing",
+          "paginationStart": 0,
+          "distanceUnit": 0
+        },
+        {
+          "clientNamespace": "qfg",
+          "jobBoardCode": "CANDIDATEPORTAL",
+          "cultureCode": "en-US",
+          "searchText": "go to market",
+          "paginationStart": 0,
+          "distanceUnit": 0
+        },
+        {
+          "clientNamespace": "qfg",
+          "jobBoardCode": "CANDIDATEPORTAL",
+          "cultureCode": "en-US",
+          "searchText": "GTM",
+          "paginationStart": 0,
+          "distanceUnit": 0
         }
-      ]
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "google",
       "name": "Google",
       "career_url": "https://www.google.com/about/careers/applications/programs/apm/",
+      "job_board": "search-pages",
       "urls": [
-        "https://www.google.com/about/careers/applications/jobs/results/?q=product%20manager%20intern",
-        "https://www.google.com/about/careers/applications/jobs/results/?q=associate%20product%20manager",
-        "https://www.google.com/about/careers/applications/jobs/results/?q=product%20marketing%20intern",
-        "https://www.google.com/about/careers/applications/jobs/results/?q=graduate+product"
-      ]
+        "https://www.google.com/about/careers/applications/jobs/results/"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "meta",
@@ -60,26 +106,32 @@
       "career_url": "https://www.metacareers.com/careerprograms/students",
       "render": true,
       "urls": [
-        "https://www.metacareers.com/jobsearch/?q=product+manager+intern",
-        "https://www.metacareers.com/jobsearch/?q=rotational+product+manager",
-        "https://www.metacareers.com/jobsearch/?q=product+marketing+intern",
-        "https://www.metacareers.com/jobsearch/?q=graduate+product"
-      ]
+        "https://www.metacareers.com/jobsearch/?q=associate%20product%20manager",
+        "https://www.metacareers.com/jobsearch/?q=graduate%20product",
+        "https://www.metacareers.com/jobsearch/?q=product%20manager%20intern",
+        "https://www.metacareers.com/jobsearch/?q=product%20marketing%20intern",
+        "https://www.metacareers.com/jobsearch/?q=growth",
+        "https://www.metacareers.com/jobsearch/?q=marketing%20graduate",
+        "https://www.metacareers.com/jobsearch/?q=marketing%20intern",
+        "https://www.metacareers.com/jobsearch/?q=go%20to%20market",
+        "https://www.metacareers.com/jobsearch/?q=GTM",
+        "https://www.metacareers.com/jobsearch/?q=rotational%20product%20manager"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "amazon",
       "name": "Amazon",
       "career_url": "https://www.amazon.jobs/teams/internships-for-students",
       "include_adjacent_marketing": true,
+      "job_board": "search-pages",
       "urls": [
-        "https://www.amazon.jobs/en/search.json?base_query=product%20manager%20intern&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=product%20marketing%20intern&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=associate%20product%20manager&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=marketing%20intern&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=marketing%20specialist&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=marketing%20analyst&loc_query=&offset=0&result_limit=100",
-        "https://www.amazon.jobs/en/search.json?base_query=graduate+product&offset=0&result_limit=100"
-      ]
+        "https://www.amazon.jobs/en/search.json"
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "microsoft",
@@ -87,19 +139,26 @@
       "career_url": "https://careers.microsoft.com/students/",
       "render": true,
       "urls": [
-        "https://apply.careers.microsoft.com/careers?query=%22product+manager+intern%22+OR+%22product+manager+internship%22+OR+%22product+management+intern%22+OR+%22product+management+internship%22+OR+%22product+marketing+intern%22+OR+%22product+marketing+internship%22+OR+%22associate+product+manager%22+OR+%22rotational+product+manager%22+OR+%22product+owner%22+OR+%22product+builder%22+OR+%22graduate+product%22+OR+%22apprentice+product%22&start=0"
-      ]
+        "https://apply.careers.microsoft.com/careers?query=%22product+manager+intern%22+OR+%22product+manager+internship%22+OR+%22product+management+intern%22+OR+%22product+management+internship%22+OR+%22product+marketing+intern%22+OR+%22product+marketing+internship%22+OR+%22associate+product+manager%22+OR+%22rotational+product+manager%22+OR+%22product+owner%22+OR+%22product+builder%22+OR+%22graduate+product%22+OR+%22apprentice+product%22&start=0",
+        "https://apply.careers.microsoft.com/careers?query=%22growth+analyst%22+OR+%22growth+associate%22+OR+%22graduate+growth%22+OR+%22growth+intern%22&start=0",
+        "https://apply.careers.microsoft.com/careers?query=%22marketing+intern%22+OR+%22marketing+graduate%22+OR+%22marketing+analyst%22+OR+%22marketing+associate%22+OR+%22marketing+specialist%22+OR+%22marketing+coordinator%22&start=0",
+        "https://apply.careers.microsoft.com/careers?query=%22go+to+market%22+OR+%22go-to-market%22+OR+%22GTM%22&start=0"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "apple",
       "name": "Apple",
-      "career_url": "https://jobs.apple.com/en-us/search?team=internships-STDNT-INTRN",
-      "render": true,
+      "career_url": "https://jobs.apple.com/en-us/search",
       "urls": [
-        "https://jobs.apple.com/en-us/search?search=product%20manager%20intern&sort=relevance",
-        "https://jobs.apple.com/en-us/search?search=product%20marketing%20intern&sort=relevance",
-        "https://jobs.apple.com/en-us/search?search=graduate+product&sort=relevance"
-      ]
+        "https://jobs.apple.com/en-us/search"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "targeted"
     },
     {
       "id": "ea",
@@ -110,7 +169,8 @@
       "verify_all_education": true,
       "urls": [
         "https://jobs.ea.com/en_US/careers/SearchJobs/"
-      ]
+      ],
+      "require_early_career": true
     },
     {
       "id": "cloudflare",
@@ -123,7 +183,9 @@
       "url_template": "https://job-boards.greenhouse.io/cloudflare/jobs/{id}",
       "urls": [
         "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
-      ]
+      ],
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "shopify",
@@ -135,7 +197,8 @@
       "verify_all_education": true,
       "urls": [
         "https://www.shopify.com/careers/jobs"
-      ]
+      ],
+      "require_early_career": true
     },
     {
       "id": "instacart",
@@ -144,7 +207,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/instacart/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "patreon",
@@ -152,7 +218,10 @@
       "career_url": "https://www.patreon.com/careers",
       "urls": [
         "https://api.ashbyhq.com/posting-api/job-board/patreon"
-      ]
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "stripe",
@@ -161,7 +230,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/stripe/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "uber",
@@ -172,7 +244,8 @@
       "verify_all_education": true,
       "urls": [
         "https://jobs.uber.com/en/jobs/xml/?rss=true"
-      ]
+      ],
+      "require_early_career": true
     },
     {
       "id": "mastercard",
@@ -185,48 +258,15 @@
       },
       "url_template": "https://mastercard.wd1.myworkdayjobs.com/CorporateCareers/{path}",
       "urls": [
-        "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs",
-        "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs",
-        "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs",
-        "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs",
-        "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs",
         "https://mastercard.wd1.myworkdayjobs.com/wday/cxs/mastercard/CorporateCareers/jobs"
       ],
       "request_bodies": [
         {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "product manager intern"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "associate product manager"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "product marketing intern"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing intern"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing specialist"
-        },
-        {
           "appliedFacets": {
-            "jobFamilyGroup": [
-              "2008c8ccf9ae4e56b7d0ea7b3d319a98"
+            "locationCountry": [
+              "a30a87ed25634629aa6c3958aa2b91ea",
+              "29247e57dbaf46fb855b224e03170bc7",
+              "bc33aa3152ec42d4995f4791a106ed09"
             ]
           },
           "limit": 20,
@@ -237,7 +277,9 @@
       "include_product_specialists": true,
       "paginate": true,
       "backup_board": "phenom",
-      "verify_graduate_education": true
+      "verify_graduate_education": true,
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "wealthsimple",
@@ -246,7 +288,9 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.ashbyhq.com/posting-api/job-board/wealthsimple"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "openai",
@@ -256,7 +300,9 @@
       "include_growth_product_roles": true,
       "urls": [
         "https://api.ashbyhq.com/posting-api/job-board/openai"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "anthropic",
@@ -266,7 +312,10 @@
       "include_growth_product_roles": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/anthropic/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "lime",
@@ -276,7 +325,9 @@
       "url_template": "https://jobs.ashbyhq.com/Lime/{id}",
       "urls": [
         "https://jobs.ashbyhq.com/Lime?embed=js"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "autodesk-canada",
@@ -289,9 +340,6 @@
       },
       "url_template": "https://autodesk.wd1.myworkdayjobs.com/Ext/{path}",
       "urls": [
-        "https://autodesk.wd1.myworkdayjobs.com/wday/cxs/autodesk/Ext/jobs",
-        "https://autodesk.wd1.myworkdayjobs.com/wday/cxs/autodesk/Ext/jobs",
-        "https://autodesk.wd1.myworkdayjobs.com/wday/cxs/autodesk/Ext/jobs",
         "https://autodesk.wd1.myworkdayjobs.com/wday/cxs/autodesk/Ext/jobs"
       ],
       "request_bodies": [
@@ -303,42 +351,14 @@
           },
           "limit": 20,
           "offset": 0,
-          "searchText": "product"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing intern"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing specialist"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing analyst"
+          "searchText": ""
         }
       ],
       "paginate": true,
       "backup_board": "eightfold",
-      "verify_graduate_education": true
+      "verify_graduate_education": true,
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "coinbase",
@@ -347,7 +367,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/coinbase/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "doordash",
@@ -356,7 +379,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/doordashusa/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "duolingo",
@@ -365,7 +391,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/duolingo/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "linkedin",
@@ -376,7 +405,8 @@
       "verify_all_education": true,
       "urls": [
         "https://api.smartrecruiters.com/v1/companies/LinkedIn3/postings"
-      ]
+      ],
+      "require_early_career": true
     },
     {
       "id": "lyft",
@@ -385,7 +415,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/lyft/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "reddit",
@@ -394,7 +427,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/reddit/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "snap",
@@ -403,7 +439,9 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://careers.snap.com/api/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "visa",
@@ -416,9 +454,6 @@
       },
       "url_template": "https://visa.wd5.myworkdayjobs.com/Visa/{path}",
       "urls": [
-        "https://visa.wd5.myworkdayjobs.com/wday/cxs/visa/Visa/jobs",
-        "https://visa.wd5.myworkdayjobs.com/wday/cxs/visa/Visa/jobs",
-        "https://visa.wd5.myworkdayjobs.com/wday/cxs/visa/Visa/jobs",
         "https://visa.wd5.myworkdayjobs.com/wday/cxs/visa/Visa/jobs"
       ],
       "request_bodies": [
@@ -432,48 +467,14 @@
           },
           "limit": 20,
           "offset": 0,
-          "searchText": "product"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea",
-              "29247e57dbaf46fb855b224e03170bc7",
-              "bc33aa3152ec42d4995f4791a106ed09"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing intern"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea",
-              "29247e57dbaf46fb855b224e03170bc7",
-              "bc33aa3152ec42d4995f4791a106ed09"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing specialist"
-        },
-        {
-          "appliedFacets": {
-            "locationCountry": [
-              "a30a87ed25634629aa6c3958aa2b91ea",
-              "29247e57dbaf46fb855b224e03170bc7",
-              "bc33aa3152ec42d4995f4791a106ed09"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing analyst"
+          "searchText": ""
         }
       ],
       "paginate": true,
       "backup_board": "visa-linkedin",
-      "verify_graduate_education": true
+      "verify_graduate_education": true,
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "zynga",
@@ -482,7 +483,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/zyngacareers/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "nvidia",
@@ -495,9 +499,6 @@
       },
       "url_template": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/{path}",
       "urls": [
-        "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs",
-        "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs",
-        "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs",
         "https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs"
       ],
       "request_bodies": [
@@ -515,48 +516,14 @@
           },
           "limit": 20,
           "offset": 0,
-          "searchText": "product"
-        },
-        {
-          "appliedFacets": {
-            "locationHierarchy1": [
-              "2fcb99c455831013ea529c3b93ba3236",
-              "2fcb99c455831013ea52f785717432d2",
-              "2fcb99c455831013ea52fb338f2932d8"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing intern"
-        },
-        {
-          "appliedFacets": {
-            "locationHierarchy1": [
-              "2fcb99c455831013ea529c3b93ba3236",
-              "2fcb99c455831013ea52f785717432d2",
-              "2fcb99c455831013ea52fb338f2932d8"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing specialist"
-        },
-        {
-          "appliedFacets": {
-            "locationHierarchy1": [
-              "2fcb99c455831013ea529c3b93ba3236",
-              "2fcb99c455831013ea52f785717432d2",
-              "2fcb99c455831013ea52fb338f2932d8"
-            ]
-          },
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing analyst"
+          "searchText": ""
         }
       ],
       "paginate": true,
       "backup_board": "eightfold",
-      "verify_graduate_education": true
+      "verify_graduate_education": true,
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "airbnb",
@@ -565,16 +532,22 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/airbnb/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "palantir",
       "name": "Palantir",
-      "career_url": "https://www.palantir.com/careers/",
+      "career_url": "https://jobs.lever.co/palantir",
       "urls": [
-        "https://api.lever.co/v0/postings/palantir?mode=json&team=Product%20Development",
-        "https://api.lever.co/v0/postings/palantir?mode=json&team=Communications"
-      ]
+        "https://api.lever.co/v0/postings/palantir?mode=json"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "tiktok",
@@ -619,7 +592,9 @@
           "subject_id_list": [],
           "tag_id_list": []
         }
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "databricks",
@@ -627,7 +602,11 @@
       "career_url": "https://www.databricks.com/company/careers/university-recruiting",
       "urls": [
         "https://api.greenhouse.io/v1/boards/databricks/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "salesforce",
@@ -644,16 +623,21 @@
       "request_bodies": [
         {
           "appliedFacets": {
-            "jobFamilyGroup": [
-              "14fa3452ec7c1011f90cf2c552640000"
+            "CF_-_REC_-_LRV_-_Job_Posting_Anchor_-_Country_from_Job_Posting_Location_Extended": [
+              "a30a87ed25634629aa6c3958aa2b91ea",
+              "29247e57dbaf46fb855b224e03170bc7",
+              "bc33aa3152ec42d4995f4791a106ed09"
             ]
           },
           "limit": 20,
           "offset": 0,
-          "searchText": "product"
+          "searchText": ""
         }
       ],
-      "paginate": true
+      "paginate": true,
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "adobe",
@@ -666,71 +650,64 @@
       },
       "url_template": "https://adobe.wd5.myworkdayjobs.com/external_experienced/{path}",
       "urls": [
-        "https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs",
-        "https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs",
-        "https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs",
         "https://adobe.wd5.myworkdayjobs.com/wday/cxs/adobe/external_experienced/jobs"
       ],
       "request_bodies": [
         {
-          "appliedFacets": {},
+          "appliedFacets": {
+            "locationCountry": [
+              "a30a87ed25634629aa6c3958aa2b91ea",
+              "29247e57dbaf46fb855b224e03170bc7",
+              "bc33aa3152ec42d4995f4791a106ed09"
+            ]
+          },
           "limit": 20,
           "offset": 0,
-          "searchText": "product"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing intern"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing specialist"
-        },
-        {
-          "appliedFacets": {},
-          "limit": 20,
-          "offset": 0,
-          "searchText": "marketing analyst"
+          "searchText": ""
         }
       ],
       "paginate": true,
       "backup_board": "phenom",
-      "verify_graduate_education": true
+      "verify_graduate_education": true,
+      "verify_all_education": true,
+      "require_early_career": true
     },
     {
       "id": "oracle",
       "name": "Oracle",
       "career_url": "https://www.oracle.com/careers/students-grads/",
       "url_template": "https://careers.oracle.com/en/sites/jobsearch/job/{id}",
+      "job_board": "search-pages",
       "urls": [
-        "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.workLocation,requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001,limit=25,offset=0,keyword=product%20manager%20intern",
-        "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.workLocation,requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001,limit=25,offset=0,keyword=product%20marketing%20intern",
-        "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.workLocation,requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001,limit=25,offset=0,keyword=associate%20product%20manager"
-      ]
+        "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.workLocation,requisitionList.secondaryLocations&finder=findReqs;siteNumber=CX_45001"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "servicenow",
       "name": "ServiceNow",
       "career_url": "https://www.servicenow.com/careers.html",
-      "url_template": "https://jobs.smartrecruiters.com/ServiceNow/{id}",
       "urls": [
-        "https://api.smartrecruiters.com/v1/companies/ServiceNow/postings?limit=100&offset=0",
-        "https://api.smartrecruiters.com/v1/companies/ServiceNow/postings?limit=100&offset=100",
-        "https://api.smartrecruiters.com/v1/companies/ServiceNow/postings?limit=100&offset=200"
-      ]
+        "https://careers.servicenow.com/sitemap.xml"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "servicenow"
     },
     {
       "id": "intuit",
       "name": "Intuit",
       "career_url": "https://www.intuit.com/careers/",
       "urls": [
-        "https://jobs.intuit.com/search-jobs/product%20manager%20intern/27595/1",
-        "https://jobs.intuit.com/search-jobs/product%20marketing%20intern/27595/1"
-      ]
+        "https://jobs.intuit.com/jobs_sitemap.xml"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "targeted"
     },
     {
       "id": "hubspot",
@@ -740,7 +717,9 @@
       "verify_all_education": true,
       "urls": [
         "https://careers.hubspot.com/en/jobs/"
-      ]
+      ],
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "spotify",
@@ -749,27 +728,34 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.lever.co/v0/postings/spotify?mode=json"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "netflix",
       "name": "Netflix",
       "career_url": "https://jobs.netflix.com/",
       "urls": [
-        "https://app.eightfold.ai/careers?domain=netflix.com&query=product%20manager%20intern&start=0",
-        "https://app.eightfold.ai/careers?domain=netflix.com&query=product%20marketing%20intern&start=0",
-        "https://app.eightfold.ai/careers?domain=netflix.com&query=graduate+product&start=0"
-      ]
+        "https://explore.jobs.netflix.net/careers?domain=netflix.com&start=0"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "listings"
     },
     {
       "id": "nike",
       "name": "Nike",
       "career_url": "https://jobs.nike.com/",
       "urls": [
-        "https://careers.nike.com/jobs?keywords=product%20manager%20intern",
-        "https://careers.nike.com/jobs?keywords=product%20marketing%20intern",
-        "https://careers.nike.com/jobs?keywords=graduate+product"
-      ]
+        "https://careers.nike.com/sitemap.xml"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "nike"
     },
     {
       "id": "disney",
@@ -777,9 +763,15 @@
       "career_url": "https://www.disneycareers.com",
       "urls": [
         "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=product&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1",
-        "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=marketing&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1"
+        "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=marketing&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1",
+        "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=growth&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1",
+        "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=go+to+market&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1",
+        "https://www.disneycareers.com/en/search-jobs/results?ActiveFacetID=0&CurrentPage=1&RecordsPerPage=100&Keywords=GTM&SearchType=1&SearchResultsModuleName=Search+Results&SearchResultType=1&OrganizationIds=391-28648&SortCriteria=0&SortDirection=1"
       ],
-      "paginate": true
+      "paginate": true,
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "walmart",
@@ -787,19 +779,31 @@
       "career_url": "https://careers.walmart.com/",
       "render": true,
       "urls": [
+        "https://careers.walmart.com/us/en/results?searchQuery=associate%20product%20manager",
+        "https://careers.walmart.com/us/en/results?searchQuery=graduate%20product",
         "https://careers.walmart.com/us/en/results?searchQuery=product%20manager%20intern",
         "https://careers.walmart.com/us/en/results?searchQuery=product%20marketing%20intern",
-        "https://careers.walmart.com/us/en/results?searchQuery=graduate+product"
-      ]
+        "https://careers.walmart.com/us/en/results?searchQuery=growth",
+        "https://careers.walmart.com/us/en/results?searchQuery=marketing%20graduate",
+        "https://careers.walmart.com/us/en/results?searchQuery=marketing%20intern",
+        "https://careers.walmart.com/us/en/results?searchQuery=go%20to%20market",
+        "https://careers.walmart.com/us/en/results?searchQuery=GTM"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "capital-one",
       "name": "Capital One",
-      "career_url": "https://www.capitalonecareers.com/internship-programs",
+      "career_url": "https://www.capitalonecareers.com/",
       "urls": [
-        "https://www.capitalonecareers.com/search-jobs/product%20manager%20intern/1732/1",
-        "https://www.capitalonecareers.com/search-jobs/product%20marketing%20intern/1732/1"
-      ]
+        "https://www.capitalonecareers.com/jobs_sitemap.xml"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "targeted"
     },
     {
       "id": "block",
@@ -808,7 +812,10 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/block/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "robinhood",
@@ -817,43 +824,55 @@
       "include_adjacent_marketing": true,
       "urls": [
         "https://api.greenhouse.io/v1/boards/robinhood/jobs"
-      ]
+      ],
+      "verify_all_education": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     },
     {
       "id": "bloomberg",
       "name": "Bloomberg",
       "career_url": "https://www.bloomberg.com/careers/",
       "urls": [
-        "https://bloomberg.avature.net/careers/SearchJobs/?q=product%20manager%20intern",
-        "https://bloomberg.avature.net/careers/SearchJobs/?q=product%20marketing%20intern",
-        "https://bloomberg.avature.net/careers/SearchJobs/?q=graduate+product"
-      ]
+        "https://bloomberg.avature.net/careers/SearchJobs/"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "listings"
     },
     {
       "id": "yc-startups",
       "name": "Y Combinator Startups",
       "career_url": "https://www.workatastartup.com/",
-      "render": true,
       "urls": [
-        "https://www.workatastartup.com/jobs/l/product-manager"
-      ]
+        "https://www.workatastartup.com/jobs/l/product-manager",
+        "https://www.workatastartup.com/jobs/l/marketing",
+        "https://www.workatastartup.com/jobs/l/sales-manager"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "summer-2027-community-backcheck",
       "name": "Summer 2027 Community Back-check",
-      "career_url": "https://github.com/sndsh404/summer-2027-internships",
+      "career_url": "https://github.com/SimplifyJobs/Summer2027-Internships",
       "verify_job_links": true,
       "urls": [
-        "https://raw.githubusercontent.com/sndsh404/summer-2027-internships/main/README.md"
-      ]
+        "https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
     },
     {
       "id": "wellfound",
       "name": "Wellfound Startups",
-      "career_url": "https://wellfound.com/",
+      "career_url": "https://wellfound.com/jobs",
       "enabled": false,
       "urls": [
-        "https://wellfound.com/role/product-manager-intern"
+        "https://wellfound.com/jobs"
       ]
     },
     {
@@ -863,7 +882,46 @@
       "verify_job_links": true,
       "urls": [
         "https://raw.githubusercontent.com/SimplifyJobs/New-Grad-Positions/dev/README.md"
-      ]
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "career_url": "https://vercel.com/careers",
+      "urls": [
+        "https://boards-api.greenhouse.io/v1/boards/vercel/jobs"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
+    },
+    {
+      "id": "rippling",
+      "name": "Rippling",
+      "career_url": "https://www.rippling.com/careers/open-roles",
+      "urls": [
+        "https://api.rippling.com/platform/api/ats/v1/board/rippling/jobs"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
+    },
+    {
+      "id": "oura",
+      "name": "Oura",
+      "career_url": "https://job-boards.greenhouse.io/oura",
+      "urls": [
+        "https://boards-api.greenhouse.io/v1/boards/oura/jobs"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     }
   ]
 }

@@ -15,7 +15,17 @@ from .models import Job, Source, normalize_space
 
 
 SITEMAP = "https://jobs.pointnine.com/sitemap.xml"
-SEARCHES = ("graduate+programme", "product+owner", "product+manager")
+# Point Nine ranks titles first but also searches descriptions. "Growth" by
+# itself matches virtually every Revolut posting because of company boilerplate.
+# Narrow supplemental searches avoid the 20-card cap. The sitemap and newest
+# results are still checked across every job family.
+SEARCHES = (
+    "graduate+programme", "graduate", "new+grad",
+    "product+owner", "product+manager",
+    "graduate+growth", "growth+associate", "growth+analyst",
+    "graduate+marketing", "marketing+associate", "marketing+analyst",
+    "go+to+market", "gtm",
+)
 POSTINGS = "https://jobs.pointnine.com/companies/revolut-com/jobs/"
 SLUG = re.compile(r"(\d+)-([a-z0-9-]+)")
 POSITION = re.compile(
@@ -126,7 +136,7 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
     except (FetchError, ValueError, ET.ParseError) as error:
         errors.append(str(error))
     # A day's worth of openings can push a job off the newest page before the
-    # sitemap refreshes. Check the main graduate and product searches as well.
+    # sitemap refreshes. Check graduate listings and each requested field.
     searched = {}
     for term in SEARCHES:
         time.sleep(1.1)

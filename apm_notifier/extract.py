@@ -49,6 +49,7 @@ LOCATION_KEYS = (
     "city",
     "categories",
     "PrimaryLocation",
+    "secondaryLocations",
     "postingLocations",
     "city_info",
 )
@@ -163,6 +164,11 @@ def _matches_title(role_filter: RoleFilter, title: str, source: Source) -> bool:
         include_growth_product_roles=source.include_growth_product_roles,
         include_general_product_roles=source.include_general_product_roles,
         include_product_specialists=source.include_product_specialists,
+        include_deployment_strategist=source.id == "palantir",
+        scan_unlabeled=source.require_early_career and (
+            source.job_board in {"employer-feed", "search-pages", "uber"}
+            or any("api.ashbyhq.com/" in url for url in source.urls)
+        ),
     )
 
 
@@ -220,10 +226,22 @@ def _jobs_from_json(
                 title=title,
                 url=urljoin(base_url, url),
                 location=location,
-                requirements=item.get("requirement", "") if isinstance(item.get("requirement", ""), str) else "",
+                requirements=_inline_description(item, source),
             )
         )
     return jobs
+
+
+def _inline_description(item: dict, source: Source) -> str:
+    # Search snippets and application forms are not complete qualifications.
+    if source.id == "amazon" and item.get("basic_qualifications"):
+        return "Basic qualifications\n\n" + item["basic_qualifications"]
+    if item.get("descriptionHtml") or item.get("descriptionPlain"):
+        return item.get("descriptionHtml") or item["descriptionPlain"]
+    if item.get("@type") == "JobPosting" and item.get("description"):
+        return item["description"]
+    value = item.get("requirement")
+    return value if isinstance(value, str) else ""
 
 
 MARKDOWN_LINK = re.compile(r"\[[^]]+\]\((?P<url>https?://[^)]+)\)")
@@ -247,7 +265,7 @@ def _jobs_from_markdown(text: str, source: Source, role_filter: RoleFilter) -> l
         company, title, location, apply_cell = cells[:4]
         if company.casefold() in {"company", "---"} or set(company) <= {"-", ":", " "}:
             continue
-        if "🔒" in title or "closed" in title.casefold():
+        if "🔒" in line or "closed" in title.casefold() or "closed" in apply_cell.casefold():
             continue
         link = MARKDOWN_LINK.search(apply_cell)
         clean_company = _plain_markdown(company)
@@ -315,6 +333,8 @@ def _jobs_from_community_tables(text: str, source: Source, role_filter: RoleFilt
         company = cells[0][0].strip("🔥 ↳") or previous_company
         previous_company = company
         title, location = cells[1][0], cells[2][0]
+        # Check the posting itself. Trackers sometimes tag preferred degrees as mandatory.
+        title = title.replace("🎓", "").strip()
         links = cells[3][1]
         if not company or "🔒" in cells[3][0] or not links or not _matches_title(role_filter, title, source):
             continue
@@ -326,7 +346,8 @@ def _jobs_from_community_tables(text: str, source: Source, role_filter: RoleFilt
         url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
         if parts.scheme not in {"http", "https"} or parts.hostname == "simplify.jobs":
             continue
-        jobs.append(Job(source.id, company, title, url, location))
+        detail = next((link for link in links[1:] if link.startswith("https://simplify.jobs/p/")), "")
+        jobs.append(Job(source.id, company, title, url, location, detail_url=detail))
     return jobs
 
 
@@ -433,6 +454,8 @@ def response_has_job_signal(text: str, content_type: str) -> bool:
         return True
     if "<table" in lowered and "<th" in lowered and "application</th>" in lowered:
         return True
+    if 'data-page="' in lowered and "totaljobscount" in lowered:
+        return _yc_rows(text) is not None
     if 'data-testid="job-card"' in lowered:
         return True
     if "job-search-card" in lowered and "linkedin.com/jobs/view/" in lowered:
@@ -643,12 +666,40 @@ class YCJobCardParser(HTMLParser):
                 )
 
 
+def _yc_rows(text: str) -> list[dict] | None:
+    match = re.search(r'\bdata-page="([^"]+)"', text)
+    if not match:
+        return None
+    props = json.loads(unescape(match[1])).get("props", {})
+    rows = props.get("jobs")
+    if not isinstance(rows, list) or (not rows and props.get("totalJobsCount") != 0):
+        raise ValueError("YC returned an unreadable public jobs list")
+    return rows
+
+
 def _jobs_from_yc_cards(
     text: str,
     source: Source,
     base_url: str,
     role_filter: RoleFilter,
 ) -> list[Job]:
+    rows = _yc_rows(text)
+    if rows is not None:
+        jobs = []
+        for row in rows:
+            title, company = normalize_space(row["title"]), normalize_space(row["companyName"])
+            location = normalize_space(row.get("location"))
+            if not title or not company or not str(row["id"]).isdigit():
+                raise ValueError("YC omitted the job identity")
+            if row.get("jobType") == "Internship" and not re.search(r"\bintern(?:ship)?\b", title, re.I):
+                title += " Intern"
+            if row.get("jobType") not in ("Internship", "Full-time"):
+                continue
+            # YC appends a country to each city (DE here means Germany).
+            regions = [part.split(",")[-1].strip() for part in location.split(" / ")]
+            if _matches_title(role_filter, title, source) and any(role_filter.matches_location(r) for r in regions):
+                jobs.append(Job(source.id, company, title, urljoin(base_url, f"/jobs/{row['id']}"), location))
+        return jobs
     parser = YCJobCardParser()
     parser.feed(text)
     return [
@@ -865,7 +916,7 @@ def _jobs_from_walmart_cards(
     jobs: list[Job] = []
     for identifier, title, spans in parser.cards:
         location = next(
-            (value for value in spans if role_filter.matches_location(value, title)),
+            (value for value in spans if value != title and role_filter.matches_location(value)),
             "",
         )
         if not _matches_title(role_filter, title, source) or not location:
@@ -875,7 +926,8 @@ def _jobs_from_walmart_cards(
                 source_id=source.id,
                 company=source.name,
                 title=title,
-                url=f"{base_url}#{identifier}",
+                url=urljoin(base_url, f"/us/en/jobs/{identifier}"),
+                requisition_id=identifier,
                 location=location,
             )
         )
@@ -923,6 +975,8 @@ def _jobs_from_google_init_data(
                     f"{identifier}"
                 ),
                 location=location_text,
+                requirements=row[4][1] if (isinstance(row[4], list) and len(row[4]) > 1
+                                            and isinstance(row[4][1], str)) else "",
             )
         )
     return jobs
@@ -1025,6 +1079,7 @@ def _jobs_from_ea_cards(
             include_product_specialists=source.include_product_specialists,
             include_growth_product_roles=source.include_growth_product_roles,
             include_general_product_roles=bool(EA_SPORTS.search(department) or EA_SPORTS.search(title)),
+            scan_unlabeled=source.require_early_career,
         )
         and role_filter.matches_location(location, title)
     ]
@@ -1189,7 +1244,7 @@ def extract_jobs(
         if source.id.endswith("backcheck") and "<table" in text:
             jobs.extend(_jobs_from_community_tables(text, source, role_filter))
         if "workatastartup.com" in base_url:
-            jobs.extend(_jobs_from_yc_cards(text, source, base_url, role_filter))
+            return tuple(_jobs_from_yc_cards(text, source, base_url, role_filter))
         if "metacareers.com" in base_url:
             jobs.extend(_jobs_from_meta_cards(text, source, base_url, role_filter))
         if "lifeattiktok.com" in base_url:

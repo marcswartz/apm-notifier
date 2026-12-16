@@ -95,6 +95,8 @@ class HttpClient:
                 last_error = error
                 if error.code not in {408, 425, 429, 500, 502, 503, 504}:
                     break
+                if attempt + 1 == self.attempts:
+                    break
                 retry_after = error.headers.get("Retry-After", "")
                 delay = int(retry_after) if retry_after.isdigit() else 1.5 * (attempt + 1)
                 time.sleep(min(delay, 10) + random.random() / 4)

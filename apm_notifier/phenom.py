@@ -82,12 +82,14 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
             if not role_filter.matches_location(location, title):
                 continue
             url = f"{site}/us/en/job/{req_id}"
-            if source.verify_graduate_education:
+            description = ""
+            if source.verify_graduate_education or source.verify_all_education:
                 if not role_filter.allows_bachelors("", title):
                     continue
-                if not role_filter.allows_bachelors(_job_description(client, url, req_id), title):
+                description = _job_description(client, url, req_id)
+                if not role_filter.allows_bachelors(description, title):
                     continue
-            matches.append(Job(source.id, source.name, title, url, location, requisition_id=req_id))
+            matches.append(Job(source.id, source.name, title, url, location, requirements=description, requisition_id=req_id))
         if len(seen) == total:
             return tuple(matches)
         if not rows:

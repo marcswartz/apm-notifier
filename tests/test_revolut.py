@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 from urllib.error import HTTPError
 
@@ -95,6 +96,35 @@ class RevolutTests(unittest.TestCase):
             board.pages[POSTINGS + UX] = item
             jobs = list(search_jobs(board, SOURCE, self.roles))
             self.assertEqual([job.requisition_id for job in jobs], [TECH_ID])
+
+    def test_checks_standalone_growth_marketing_and_market_launch_searches(self, _):
+        source = replace(SOURCE, include_adjacent_marketing=True)
+        cases = (
+            ("graduate+growth", "Growth Graduate"),
+            ("graduate+marketing", "Graduate Growth Marketing Manager"),
+            ("go+to+market", "Go-to-Market Graduate"),
+            ("gtm", "GTM Graduate"),
+        )
+        for term, title in cases:
+            with self.subTest(term=term):
+                board = Board(indexed=(TECH,))
+                slug = "100-new-opening"
+                row = posting(slug, title=title, url=f"https://www.revolut.com/careers/position/{UX_ID}")
+                url = BOARD + "&q=" + term
+                board.pages[url] = page(total=1, found=[row])
+                board.pages[POSTINGS + slug] = page(currentJob=row)
+                jobs = list(search_jobs(board, source, self.roles))
+                self.assertIn(url, board.calls)
+                self.assertIn(title, [job.title for job in jobs])
+                self.assertTrue(all("bachelor" in job.requirements for job in jobs))
+
+    def test_growth_role_outside_allowed_countries_is_excluded(self, _):
+        board = Board()
+        board.pages[POSTINGS + UX] = page(currentJob=posting(
+            UX, title="Graduate Growth Marketing Manager",
+            locations=[{"name": "Spain"}, {"name": "Poland"}]))
+        jobs = list(search_jobs(board, replace(SOURCE, include_adjacent_marketing=True), self.roles))
+        self.assertEqual([job.requisition_id for job in jobs], [TECH_ID])
 
     def test_unreadable_sitemap_still_yields_newest_then_fails(self, _):
         board = Board()

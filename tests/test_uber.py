@@ -1,5 +1,8 @@
+import json
 import unittest
+from urllib.error import HTTPError
 
+from apm_notifier.fetch import FetchError
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Source
 from apm_notifier.uber import SITEMAP, XML_FEED, search_jobs
@@ -18,9 +21,17 @@ def posting(req, title="Associate Product Manager", country="Canada",
     </job>"""
 
 
+def detail(req, country="Canada", description="Bachelor's required."):
+    data = {"@type": "JobPosting", "title": "Product Manager Graduate 2027",
+            "identifier": {"value": req}, "description": description,
+            "jobLocation": {"address": {"addressCountry": country}}}
+    return '<script type="application/ld+json">' + json.dumps(data) + "</script>"
+
+
 class Client:
     def __init__(self, rows, sitemap_ids):
         self.calls = []
+        self.details = {}
         self.feed = f"<source><publisher>Uber</publisher>{''.join(rows)}</source>"
         self.xml = self.feed
         links = "".join(f"<url><loc>https://jobs.uber.com/en/jobs/{req}/</loc></url>" for req in sitemap_ids)
@@ -28,6 +39,13 @@ class Client:
 
     def fetch(self, url):
         self.calls.append(url)
+        if url not in (FEED, SITEMAP, XML_FEED):
+            data = self.details.get(int(url.rstrip("/").split("/")[-1]), "<html>unavailable</html>")
+            if isinstance(data, int):
+                error = HTTPError(url, data, "blocked", {}, None)
+                error.close()
+                raise FetchError("blocked") from error
+            return FetchResult(url, url, "text/html", data)
         return FetchResult(url, url, "text/xml", {FEED: self.feed, XML_FEED: self.xml, SITEMAP: self.sitemap}[url])
 
 
@@ -61,11 +79,41 @@ class UberTests(unittest.TestCase):
         client.xml = Client([posting(2), posting(3), posting(4, description="MBA required.")], []).feed
         jobs = list(search_jobs(client, self.source, self.roles))
         self.assertEqual(client.calls, [FEED, SITEMAP, XML_FEED])
-        self.assertEqual([job.requisition_id for job in jobs], ["1", "2", "3"])
+        self.assertEqual([job.requisition_id for job in jobs], ["2", "3"])
+
+    def test_union_covers_sitemap_and_ignores_expired_jobs_from_both_feeds(self):
+        client = Client([posting(1), posting(2)], [2, 3])
+        client.xml = Client([posting(3), posting(4)], []).feed
+        jobs = list(search_jobs(client, self.source, self.roles))
+        self.assertEqual([job.requisition_id for job in jobs], ["2", "3"])
+        self.assertEqual(client.calls, [FEED, SITEMAP, XML_FEED])
+
+    def test_expired_extra_does_not_trigger_an_alert_or_another_feed_request(self):
+        client = Client([posting(1), posting(2)], [2])
+        jobs = list(search_jobs(client, self.source, self.roles))
+        self.assertEqual([job.requisition_id for job in jobs], ["2"])
+        self.assertEqual(client.calls, [FEED, SITEMAP])
+
+    def test_detail_fallback_requires_verified_location_and_qualifications(self):
+        client = Client([posting(1)], [1, 2, 3, 4])
+        client.details = {2: detail(2), 3: detail(3, "France"),
+                          4: detail(4, description="MBA required.")}
+        jobs = list(search_jobs(client, self.source, self.roles))
+        self.assertEqual([job.requisition_id for job in jobs], ["1", "2"])
+        self.assertIn("Bachelor", jobs[-1].requirements)
+        self.assertEqual(jobs[-1].url, "https://jobs.uber.com/en/jobs/2/")
+
+    def test_incorrect_detail_and_rate_limit_keep_coverage_incomplete(self):
+        client = Client([posting(1)], [1, 2, 3, 4])
+        client.details = {4: detail(9), 3: 429, 2: detail(2)}
+        jobs = search_jobs(client, self.source, self.roles)
+        self.assertEqual(next(jobs).requisition_id, "1")
+        with self.assertRaisesRegex(ValueError, "3 missing"):
+            next(jobs)
+        self.assertEqual(client.calls[-1], "https://jobs.uber.com/en/jobs/3/")
 
     def test_partial_or_stale_feed_keeps_matches_and_reports_mismatched_ids(self):
         jobs = search_jobs(Client([posting(1), posting(2)], [2, 3]), self.source, self.roles)
-        self.assertEqual(next(jobs).requisition_id, "1")
         self.assertEqual(next(jobs).requisition_id, "2")
         with self.assertRaisesRegex(ValueError, "1 missing, 1 extra"):
             next(jobs)

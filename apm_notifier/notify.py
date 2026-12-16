@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from html import escape
 import json
 import re
+import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -54,6 +55,7 @@ class NotificationManager:
         self.ntfy_server = ntfy_server
         self.timeout_seconds = timeout_seconds
         self.ssl_context = trusted_ssl_context()
+        self._next_telegram = 0.0
 
     @property
     def configured_channels(self) -> tuple[str, ...]:
@@ -76,6 +78,16 @@ class NotificationManager:
         if job.location:
             plain_text += f"\n{job.location}"
         return self._send_all(telegram_text, plain_text, job.url, f"New role at {job.company}")
+
+    def send_summer_batch(self, jobs: tuple[Job, ...]) -> NotificationOutcome:
+        """Bundle older community finds. Each application still has its own link."""
+        lines = ["<b>Summer internships · community tracker</b>",
+                 "These openings may have been posted earlier."]
+        for job in jobs:
+            label = escape(f"{job.company} — {job.title}")
+            link = escape(job.url, quote=True)
+            lines.append(f'<a href="{link}">{label}</a>\n{escape(job.location)}')
+        return self._send_all("\n\n".join(lines), "", "", "Summer internships")
 
     def send_health(self, result: SourceResult) -> NotificationOutcome:
         detail = _health_error_summary(result.errors)
@@ -127,6 +139,10 @@ class NotificationManager:
         return NotificationOutcome(delivered=delivered, errors=tuple(errors))
 
     def _send_telegram(self, message: str) -> None:
+        delay = self._next_telegram - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        self._next_telegram = time.monotonic() + 1.1
         endpoint = f"https://api.telegram.org/bot{quote(self.telegram_bot_token, safe=':')}/sendMessage"
         body = json.dumps(
             {

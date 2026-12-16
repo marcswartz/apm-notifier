@@ -10,6 +10,7 @@ import time
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
 from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, revolut, uber
+from . import eligibility, listings, new_boards, search_pages, sitemap_jobs, targeted
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
@@ -22,6 +23,12 @@ from .tiktok import normalize_search_response
 LOGGER = logging.getLogger("apm_notifier")
 
 JOB_BOARDS = {
+    "search-pages": search_pages.search_jobs,
+    "targeted": targeted.search_jobs,
+    "employer-feed": new_boards.search_jobs,
+    "listings": listings.search_jobs,
+    "nike": sitemap_jobs.search_jobs,
+    "servicenow": sitemap_jobs.search_jobs,
     "hubspot": hubspot.search_jobs,
     "linkedin": linkedin_careers.search_jobs,
     "revolut": revolut.search_jobs,
@@ -90,11 +97,11 @@ class Monitor:
                 level = logging.INFO if result.succeeded else logging.WARNING
                 LOGGER.log(
                     level,
-                    "%s: %d matching role(s), %d/%d page(s) fetched%s",
+                    "%s: %d matching role(s), %s%s",
                     source.name,
                     len(result.jobs),
-                    result.fetched_urls,
-                    len(source.urls),
+                    (f"verified via {source.backup_board}" if result.complete_backup
+                     else f"{result.fetched_urls}/{len(source.urls)} configured search(es) checked"),
                     f"; {'; '.join(result.errors)}" if result.errors else "",
                 )
                 if not dry_run:
@@ -110,7 +117,7 @@ class Monitor:
                     if source.priority:
                         self.store.record_jobs(result.jobs)
                         if not baseline_only:
-                            delivered += self._deliver_pending_jobs(attempted_alerts)
+                            delivered += self._deliver_pending_jobs(attempted_alerts, result.jobs)
 
         jobs_by_role: dict[tuple[str, str], Job] = {}
         for result in results:
@@ -137,7 +144,7 @@ class Monitor:
             self.store.mark_initialized()
 
         if self.notifier.configured_channels:
-            delivered += self._deliver_pending_jobs(attempted_alerts)
+            delivered += self._deliver_pending_jobs(attempted_alerts, jobs)
         else:
             LOGGER.warning(
                 "No phone notification channel is configured; matching jobs remain pending. "
@@ -155,21 +162,46 @@ class Monitor:
         )
         return RunSummary(succeeded, failed, len(jobs), delivered, pending)
 
-    def _deliver_pending_jobs(self, attempted: set[str]) -> int:
+    def _deliver_pending_jobs(self, attempted: set[str], verified: tuple[Job, ...]) -> int:
         if not self.notifier.configured_channels:
             return 0
         delivered = 0
+        current = {job.role_key: job for job in verified}
+        strict = any(source.require_early_career for source in self.sources)
+        summer = []
         for job in self.store.pending_jobs():
+            # Hold old queue entries until a complete posting qualifies again.
+            # Use its refreshed link, while retaining the stored notification ID.
+            if strict and job.role_key not in current:
+                continue
             if job.fingerprint in attempted:
                 continue
             attempted.add(job.fingerprint)
-            outcome = self.notifier.send_job(job)
+            latest = current.get(job.role_key, job)
+            if (latest.source_id == "summer-2027-community-backcheck"
+                    and self.notifier.configured_channels == ("Telegram",)):
+                summer.append((job, latest))
+                continue
+            outcome = self.notifier.send_job(latest)
             if outcome.delivered:
                 self.store.mark_notified(job)
                 delivered += 1
                 LOGGER.info("Alert delivered: %s — %s", job.company, job.title)
             if outcome.errors:
                 LOGGER.error("Alert channel error for %s: %s", job.title, "; ".join(outcome.errors))
+        for start in range(0, len(summer), 7):
+            batch = summer[start:start + 7]
+            if len(batch) == 1:
+                outcome = self.notifier.send_job(batch[0][1])
+            else:
+                outcome = self.notifier.send_summer_batch(tuple(latest for _, latest in batch))
+            if outcome.delivered:
+                for stored, _ in batch:
+                    self.store.mark_notified(stored)
+                delivered += len(batch)
+                LOGGER.info("Delivered %d summer community role(s)", len(batch))
+            if outcome.errors:
+                LOGGER.error("Summer alert error: %s", "; ".join(outcome.errors))
         return delivered
 
     def run_forever(self, interval_seconds: int) -> None:
@@ -200,8 +232,23 @@ class Monitor:
         errors: list[str] = []
         fetched = 0
         education_checks: dict[str, bool] = {}
+        # One full employer directory costs far fewer requests than overlapping
+        # Workday keyword searches and includes growth and GTM outside PM teams.
+        directory_first = source.require_early_career and source.backup_board == "phenom"
+        if directory_first:
+            try:
+                for job in phenom.search_jobs(self.client, source, self.role_filter):
+                    if self._eligible(source, job, job.url):
+                        jobs[job.fingerprint] = job
+                return SourceResult(source, tuple(jobs.values()), 0, complete_backup=True)
+            except Exception as error:
+                LOGGER.warning("%s directory unavailable, checking Workday: %s", source.name, error)
         for index, url in enumerate(source.urls):
             try:
+                if source.require_early_career and source.id.endswith("community-backcheck"):
+                    self._check_community(source, index, url, jobs, errors)
+                    fetched += 1
+                    continue
                 for job in self._source_jobs(source, index, url):
                     if source.verify_job_links and not self.client.url_exists(job.url):
                         LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
@@ -212,14 +259,14 @@ class Monitor:
                     ):
                         if job.fingerprint not in education_checks:
                             try:
-                                education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
+                                education_checks[job.fingerprint] = self._eligible(source, job, url)
                             except Exception as error:
                                 # An unavailable detail page shouldn't hide later jobs on the board.
                                 errors.append(f"{job.url}: degree check failed: {error}")
                                 continue
                         if not education_checks[job.fingerprint]:
                             LOGGER.info(
-                                "Skipping postgraduate-only role: %s — %s",
+                                "Skipping role outside eligibility rules: %s — %s",
                                 source.name,
                                 job.title,
                             )
@@ -229,11 +276,13 @@ class Monitor:
             except Exception as error:
                 errors.append(str(error))
         complete_backup = False
-        if errors and source.backup_board:
+        if errors and source.backup_board and not directory_first:
             try:
                 backup = BACKUP_SEARCHES[source.backup_board]
                 recovered = 0
                 for job in backup(self.client, source, self.role_filter):
+                    if source.require_early_career and not self._eligible(source, job, job.url):
+                        continue
                     jobs[job.fingerprint] = job
                     recovered += 1
                 complete_backup = source.backup_board != "visa-linkedin"
@@ -251,6 +300,42 @@ class Monitor:
             errors=tuple(errors),
             complete_backup=complete_backup,
         )
+
+    def _check_community(self, source: Source, index: int, url: str,
+                         jobs: dict[str, Job], errors: list[str]) -> None:
+        candidates = {job.role_key: job for job in self._source_jobs(source, index, url)}
+
+        def verify(job: Job) -> bool:
+            if not self.role_filter.allows_bachelors("", job.title):
+                return False
+            if source.verify_job_links and not self.client.url_exists(job.url):
+                return False
+            return self._eligible(source, job, url)
+
+        # A long employer timeout must not stop the remainder of the backup list.
+        with ThreadPoolExecutor(max_workers=min(3, self.concurrency)) as pool:
+            pending = {pool.submit(verify, job): job for job in candidates.values()}
+            for future in as_completed(pending):
+                job = pending[future]
+                try:
+                    if future.result():
+                        jobs[job.fingerprint] = job
+                except Exception as error:
+                    errors.append(f"{job.url}: degree check failed: {error}")
+
+    def _eligible(self, source: Source, job: Job, search_url: str) -> bool:
+        if not source.require_early_career:
+            return self._bachelors_eligible(job, search_url)
+        if not self.role_filter.allows_bachelors("", job.title):
+            return False
+        try:
+            if source.id in {"meta", "microsoft"} and source.render:
+                detail = eligibility._job_text(self.browser.fetch(job.url).text, job.url)
+            else:
+                detail = eligibility.read_description(self.client, job, search_url)
+        except eligibility.PostingClosed:
+            return False
+        return eligibility.eligible(self.role_filter, job.title, detail)
 
     def _bachelors_eligible(self, job: Job, search_url: str) -> bool:
         if not self.role_filter.allows_bachelors("", title=job.title):
@@ -288,7 +373,8 @@ class Monitor:
         previous_pages: set[str] = set()
         total: int | None = None
         page_url = url
-        for _ in range(50):
+        limit = 100 if source.request_method == "POST" and "myworkdayjobs.com" in url else 50
+        for _ in range(limit):
             if source.render:
                 if source.request_method != "GET" or body or source.paginate:
                     raise ValueError("Rendered sources only support unpaginated GET requests")
@@ -381,7 +467,7 @@ class Monitor:
                 return
             request_body[offset_key] = offset + len(rows)
             body = json.dumps(request_body)
-        raise ValueError(f"{url}: pagination exceeded 50 pages; scan incomplete")
+        raise ValueError(f"{url}: pagination exceeded {limit} pages; scan incomplete")
 
     @staticmethod
     def _print_dry_run(jobs: tuple[Job, ...]) -> None:
