@@ -1,8 +1,9 @@
 """Read Uber's full public jobs feed and check it against the careers sitemap."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from html import unescape
+import logging
 import re
 import xml.etree.ElementTree as ET
 
@@ -13,6 +14,7 @@ from .models import Job, Source, normalize_space
 
 
 SITEMAP = "https://jobs.uber.com/en/jobs/sitemap.xml"
+XML_FEED = "https://jobs.uber.com/en/jobs/xml/"
 JOB_URL = re.compile(r"https://jobs\.uber\.com/en/jobs/([0-9]+)/?")
 
 
@@ -29,9 +31,11 @@ def _sitemap_ids(client: HttpClient) -> set[str]:
     return ids
 
 
-def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> Iterator[Job]:
+def _feed_jobs(
+    text: str, source: Source, role_filter: RoleFilter, emitted: set[str],
+) -> Generator[Job, None, set[str]]:
     # Uber publishes the full directory in a single XML document, with descriptions.
-    feed = ET.fromstring(client.fetch(source.urls[0]).text)
+    feed = ET.fromstring(text)
     if feed.tag != "source" or feed.findtext("publisher") != "Uber" or feed.find("job") is None:
         raise ValueError("Uber returned an empty or invalid jobs feed")
 
@@ -57,8 +61,9 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
         if not unescape(re.sub(r"<[^>]+>", "", description)).strip():
             invalid += 1
             continue
-        if not role_filter.allows_bachelors(description, title):
+        if req in emitted or not role_filter.allows_bachelors(description, title):
             continue
+        emitted.add(req)
         parts = [normalize_space(entry.findtext(key)) for key in ("city", "state", "country")]
         location = ", ".join(dict.fromkeys(filter(None, parts)))
         yield Job(
@@ -69,9 +74,25 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
     # Report partial coverage only after returning every usable match to the monitor.
     if invalid:
         raise ValueError(f"Uber feed contained {invalid} invalid or repeated posting(s)")
+    return seen
+
+
+def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> Iterator[Job]:
+    emitted: set[str] = set()
+    seen = yield from _feed_jobs(client.fetch(source.urls[0]).text, source, role_filter, emitted)
     expected = _sitemap_ids(client)
-    if seen != expected:
+    if seen == expected:
+        return
+    # The RSS and plain XML views can refresh at different times. Verify the
+    # second snapshot and preserve eligible matches from either one.
+    alternate = yield from _feed_jobs(client.fetch(XML_FEED).text, source, role_filter, emitted)
+    missing = expected - seen - alternate
+    if alternate != expected:
         raise ValueError(
-            f"Uber feed differed from its sitemap: {len(expected - seen)} missing, "
-            f"{len(seen - expected)} extra posting(s)"
+            f"Uber feeds differed from the sitemap: {len(missing)} missing, "
+            f"{len((seen | alternate) - expected)} extra posting(s). "
+            f"Missing IDs: {', '.join(sorted(missing)[:10]) or 'none'}"
         )
+    logging.getLogger("apm_notifier").info(
+        "Uber: verified %d listings against the sitemap using the XML feed", len(alternate)
+    )

@@ -2,7 +2,7 @@ import unittest
 
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Source
-from apm_notifier.uber import SITEMAP, search_jobs
+from apm_notifier.uber import SITEMAP, XML_FEED, search_jobs
 
 
 FEED = "https://jobs.uber.com/en/jobs/xml/?rss=true"
@@ -22,12 +22,13 @@ class Client:
     def __init__(self, rows, sitemap_ids):
         self.calls = []
         self.feed = f"<source><publisher>Uber</publisher>{''.join(rows)}</source>"
+        self.xml = self.feed
         links = "".join(f"<url><loc>https://jobs.uber.com/en/jobs/{req}/</loc></url>" for req in sitemap_ids)
         self.sitemap = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{links}</urlset>'
 
     def fetch(self, url):
         self.calls.append(url)
-        return FetchResult(url, url, "text/xml", {FEED: self.feed, SITEMAP: self.sitemap}[url])
+        return FetchResult(url, url, "text/xml", {FEED: self.feed, XML_FEED: self.xml, SITEMAP: self.sitemap}[url])
 
 
 class UberTests(unittest.TestCase):
@@ -54,6 +55,13 @@ class UberTests(unittest.TestCase):
         self.assertEqual(jobs[1].location, "London, United Kingdom")
         self.assertEqual(jobs[2].role_key, ("uber", "req:3"))
         self.assertIn("Bachelor's", jobs[2].requirements)
+
+    def test_xml_view_fills_sitemap_gap_and_does_not_repeat_a_match(self):
+        client = Client([posting(1), posting(2)], [2, 3, 4])
+        client.xml = Client([posting(2), posting(3), posting(4, description="MBA required.")], []).feed
+        jobs = list(search_jobs(client, self.source, self.roles))
+        self.assertEqual(client.calls, [FEED, SITEMAP, XML_FEED])
+        self.assertEqual([job.requisition_id for job in jobs], ["1", "2", "3"])
 
     def test_partial_or_stale_feed_keeps_matches_and_reports_mismatched_ids(self):
         jobs = search_jobs(Client([posting(1), posting(2)], [2, 3]), self.source, self.roles)
