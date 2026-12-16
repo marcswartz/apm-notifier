@@ -12,7 +12,7 @@ The notifier checks **53 employers** for 2027 full-time graduate roles and summe
 
 ## How coverage works
 
-- The cloud schedule requests a scan every five minutes, with an hourly backup. TikTok starts first and can deliver eligible matches while slower boards finish. It checks the campus directory and a separate graduate search. Each search must return the advertised number of distinct job IDs. A changing or overlapping result gets one fresh pass and stays flagged if still incomplete.
+- Cloudflare requests a scan every five minutes. An independent GitHub schedule checks for missed scans. TikTok starts first and can deliver eligible matches while slower boards finish. It checks the campus directory and a separate graduate search. Each search must return the advertised number of distinct job IDs. A changing or overlapping result gets one fresh pass and stays flagged if still incomplete.
 - Apple, Amazon, Visa, Salesforce and NVIDIA scan their configured directories initially, then check new postings plus rotating older pages. Workday scans continue through the previous first page and only advance after successful checks. Capital One and Intuit use their job sitemaps. Google checks its early-career and intern search pages. Oracle checks all pages by country. Meta, Microsoft and Walmart use targeted browser searches whose public results can be limited.
 - Adobe and Mastercard use their public careers directories first, with Workday as fallback. NVIDIA and Autodesk Canada have employer directory backups. Visa's recent LinkedIn postings provide partial coverage during Workday outages. The bot still reports incomplete coverage in that case.
 - Workday retries up to two incomplete job IDs per scan using the employer's own search and the same filters. Unreadable entries keep coverage flagged while later pages are checked. On rotating boards, the queue survives restarts and blank cards without IDs are tracked by position.
@@ -97,13 +97,17 @@ Your computer must remain awake and connected. For genuine 24/7 coverage, run th
 
 ## Free cloud monitoring with GitHub Actions
 
-Cloudflare dispatches the included `.github/workflows/monitor.yml` every five minutes, and the separate `.github/workflows/backup.yml` requests an hourly backup. Both use the same scan, concurrency group and notification history. The repository may be public, but `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` must be stored as encrypted repository secrets under **Settings → Secrets and variables → Actions**. Never commit `.env`.
+Cloudflare dispatches the included `.github/workflows/monitor.yml` every five minutes, and `.github/workflows/backup.yml` requests a separate check every five minutes, offset by three minutes. Both use the same scan, concurrency group and notification history. The repository may be public, but `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` must be stored as encrypted repository secrets under **Settings → Secrets and variables → Actions**. Never commit `.env`.
 
 Runner queues, previous scans, provider rate limits and delays in the employer's feed can all delay a five-minute check. TikTok notifications no longer wait for the full multi-company scan once the job starts.
 
 The workflow retries a missing Actions cache and checks SQLite integrity before use and before saving. If no history is available after both attempts, the existing first-run policy sends current matches again. A failed alert fails the run and remains eligible for retry after revalidation. If a scan fails, the workflow keeps committed alert history and restores prior page positions when the runner can finish the cleanup steps.
 
-[GitHub's schedule rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) allow delayed or dropped backup runs. In a public repository, GitHub can disable the scheduled backup after 60 days without repository activity. The primary workflow relies on the external dispatch. If both triggers stop, the bot cannot issue its own warning.
+The backup uses [GitHub's automatic job token](https://docs.github.com/en/actions/concepts/security/github_token). It skips the scan if a primary scan started within the last six minutes and is still running or succeeded. A history check does not count. If the primary stops, fails or its status is unreadable, the backup runs the scanner with the same roles, delivery history and concurrency lock. A manual backup run always scans.
+
+[GitHub can disable public schedules after 60 days without repository activity](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). The first available backup check each UTC month publishes a [scheduler report](.github/scheduler-status.md) on the default branch, recording aggregate workflow counts for the previous UTC day. A failed report is retried on subsequent checks. Only the report job has write access. It never reads notification history or Telegram credentials.
+
+GitHub may delay or drop scheduled jobs. If both triggers stop, the bot cannot issue its own warning. The external scheduler uses a separate GitHub credential and the backup runs independently of that credential.
 
 ## Useful commands
 

@@ -2,15 +2,62 @@ name: APM Notifier backup
 
 on:
   schedule:
-    - cron: "27 * * * *"
+    - cron: "3-58/5 * * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      scan: ${{ steps.decision.outputs.scan }}
+      report: ${{ steps.decision.outputs.report }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check for a recent primary scan
+        id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scheduler.py decide
+
   backup:
+    needs: check
+    if: always() && github.ref == 'refs/heads/main' && !cancelled() && (needs.check.result != 'success' || needs.check.outputs.scan == 'true')
     uses: ./.github/workflows/monitor.yml
     secrets:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  report:
+    needs: check
+    if: needs.check.outputs.report == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    concurrency: apm-scheduler-report
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+      - name: Record monthly scheduler activity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scheduler.py report
+          git add -- .github/scheduler-status.md
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Report monthly APM scheduler activity' -- .github/scheduler-status.md
+          git push origin HEAD:main

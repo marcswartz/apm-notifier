@@ -1,4 +1,5 @@
 name: APM Notifier
+run-name: ${{ (inputs.show_tiktok_history || inputs.history_company) && 'APM notification history' || 'APM Notifier' }}
 
 on:
   # Isolate GitHub's scheduled backup from the externally dispatched workflow.
