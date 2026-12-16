@@ -21,6 +21,7 @@ class WorkdayCursor:
         self.next = 0
         self.rotated = 0
         self.seen: set[str] = set()
+        self.boundaries: set[int] = set()
         self.now = datetime.now(timezone.utc)
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -34,10 +35,27 @@ class WorkdayCursor:
         except (OSError, ValueError, TypeError, KeyError):
             pass  # A cold start always reads every page.
 
-    def advance(self, rows: list[dict], offset: int, total: int) -> int | None:
+    def boundary(self, rows: list[dict], offset: int) -> int | None:
+        """When the directory shifts, request a page straddling the affected boundary."""
+        if not offset or not self.seen.intersection(row.get("externalPath") for row in rows):
+            return None
+        if offset in self.boundaries or len(self.boundaries) >= 3:
+            raise ValueError("Workday results changed repeatedly during pagination")
+        self.boundaries.add(offset)
+        return max(0, offset - 10)
+
+    def advance(self, rows: list[dict], offset: int, total: int, overlap: list[dict] | None = None) -> int | None:
         ids = [row.get("externalPath") for row in rows]
-        if not all(ids) or len(set(ids)) != len(ids) or self.seen.intersection(ids):
+        repeated = self.seen.intersection(ids)
+        if not all(ids) or len(set(ids)) != len(ids):
             raise ValueError("missing or repeated Workday posting during pagination")
+        if repeated:
+            recovered = {row.get("externalPath") for row in overlap or []}
+            new = recovered.difference(self.seen, ids)
+            if (None in recovered or len(new) < len(repeated) or not self.seen.intersection(recovered)
+                    or not recovered.intersection(ids)):
+                raise ValueError("Workday boundary could not be reconciled")
+            self.seen.update(new)
         self.seen.update(ids)
         if not offset:
             self.first = ids

@@ -53,3 +53,16 @@ class WorkdayCursorTests(unittest.TestCase):
         self.assertEqual(self.scan(list(range(14, 28))), list(range(0, 14, 2)))
         with self.assertRaises(ValueError):
             self.scan([1, 2, 3, 2])
+
+    def test_overlapping_page_must_account_for_missing_ids(self):
+        def page(start, end):
+            return [{"externalPath": f"/job/{i}"} for i in range(start, end)]
+
+        cursor = WorkdayCursor(self.path, "visa")
+        cursor.advance(page(0, 20), 0, 40)
+        rows = page(19, 20) + page(21, 40)
+        self.assertEqual(cursor.boundary(rows, 20), 10)
+        with self.assertRaisesRegex(ValueError, "could not be reconciled"):
+            cursor.advance(rows, 20, 40, page(10, 20))
+        self.assertIsNone(cursor.advance(rows, 20, 40, page(10, 30)))
+        self.assertEqual(len(cursor.seen), 40)

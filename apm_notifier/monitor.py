@@ -287,7 +287,7 @@ class Monitor:
         if cursor:
             if not errors and fetched == len(source.urls):
                 cursor.save()
-            elif not any("degree check failed" in error for error in errors):
+            elif not any("degree check failed" in error or "boundary" in error for error in errors):
                 cursor.checkpoint()
         complete_backup = False
         if errors and source.backup_board and not directory_first:
@@ -388,8 +388,11 @@ class Monitor:
         previous_pages: set[str] = set()
         total: int | None = None
         page_url = url
+        unresolved = []
         limit = 100 if source.request_method == "POST" and "myworkdayjobs.com" in url else 50
         for _ in range(limit):
+            if source.id == "visa" and previous_pages:
+                time.sleep(1.0)
             if source.render:
                 if source.request_method != "GET" or body or source.paginate:
                     raise ValueError("Rendered sources only support unpaginated GET requests")
@@ -478,8 +481,27 @@ class Monitor:
                 raise ValueError(f"{url}: pagination repeated a page before completion")
             previous_pages.add(page_key)
             yield response
-            next_offset = cursor.advance(rows, offset, total) if cursor else offset + len(rows)
+            overlap = None
+            if cursor and (boundary := cursor.boundary(rows, offset)) is not None:
+                bridge = self.client.fetch(page_url, source.headers, method=source.request_method,
+                                           body=json.dumps({**request_body, offset_key: boundary}))
+                overlap = json.loads(bridge.text).get("jobPostings")
+                if not isinstance(overlap, list) or not overlap:
+                    raise ValueError("invalid Workday boundary response")
+                yield bridge
+            try:
+                next_offset = cursor.advance(rows, offset, total, overlap) if cursor else offset + len(rows)
+            except ValueError as error:
+                if not overlap:
+                    raise
+                # Keep scanning later pages for eligible jobs, but do not mark
+                # the directory complete or advance past a gap.
+                unresolved.append(f"offset {offset}: {error}")
+                cursor = None
+                next_offset = offset + len(rows)
             if next_offset is None or next_offset >= total:
+                if unresolved:
+                    raise ValueError("; ".join(unresolved))
                 return
             request_body[offset_key] = next_offset
             body = json.dumps(request_body)
