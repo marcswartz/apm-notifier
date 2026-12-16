@@ -351,6 +351,27 @@ class MonitorTests(unittest.TestCase):
         monitor = Monitor((source,), EmptyClient(), RoleFilter(2027, (2026,)), None, None, 1, False)
         self.assertTrue(monitor._check_source(source).succeeded)
 
+    def test_transient_workday_duplicates_are_retried_without_discarding_matches(self):
+        source = Source("visa", "Visa", ("https://visa.wd5.myworkdayjobs.com/jobs",),
+                        "https://visa.com", request_method="POST", paginate=True,
+                        request_bodies=(json.dumps({"offset": 0, "limit": 2}),))
+        for persistent in (True, False):
+            with self.subTest(persistent=persistent), tempfile.TemporaryDirectory() as directory:
+                client = FakeClient()
+                client.cache_dir = Path(directory)
+                def page(ids):
+                    rows = [{"title": "Product Manager Intern", "externalPath": f"/job/NY/Role_REF{i}",
+                             "locationsText": "New York, NY"} for i in ids]
+                    return FetchResult(source.urls[0], source.urls[0], "application/json",
+                                       json.dumps({"total": 2, "jobPostings": rows}))
+                monitor = Monitor((source,), client, RoleFilter(2027, (2026,)), None, None, 1, False)
+                with patch.object(client, "fetch", side_effect=[page([1, 1]), page([1, 1] if persistent else [1, 2])]) as fetch:
+                    result = monitor._check_source(source)
+                self.assertEqual(fetch.call_count, 2)
+                self.assertEqual(result.succeeded, not persistent)
+                self.assertEqual(len(result.jobs), 1 if persistent else 2)
+                self.assertEqual((Path(directory) / "workday-visa.json").exists(), not persistent)
+
     def test_scans_later_pages_and_rejects_repeated_pages(self) -> None:
         for offset_key, total_key in (("offset", "total"), ("paginationStart", "maxCount")):
             for repeated in (False, True):

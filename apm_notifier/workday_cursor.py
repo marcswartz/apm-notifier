@@ -35,6 +35,11 @@ class WorkdayCursor:
         except (OSError, ValueError, TypeError, KeyError):
             pass  # A cold start always reads every page.
 
+    @staticmethod
+    def invalid_page(rows: list[dict]) -> bool:
+        paths = {row.get("externalPath") for row in rows}
+        return len(paths) != len(rows) or not all(paths)
+
     def boundary(self, rows: list[dict], offset: int) -> int | None:
         """When the directory shifts, request a page straddling the affected boundary."""
         if not offset or not self.seen.intersection(row.get("externalPath") for row in rows):
@@ -47,7 +52,7 @@ class WorkdayCursor:
     def advance(self, rows: list[dict], offset: int, total: int, overlap: list[dict] | None = None) -> int | None:
         ids = [row.get("externalPath") for row in rows]
         repeated = self.seen.intersection(ids)
-        if not all(ids) or len(set(ids)) != len(ids):
+        if self.invalid_page(rows):
             raise ValueError("missing or repeated Workday posting during pagination")
         if repeated:
             recovered = {row.get("externalPath") for row in overlap or []}

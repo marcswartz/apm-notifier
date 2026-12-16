@@ -401,8 +401,6 @@ class Monitor:
         unresolved = []
         limit = 100 if source.request_method == "POST" and "myworkdayjobs.com" in url else 50
         for _ in range(limit):
-            if source.id == "visa" and previous_pages:
-                time.sleep(1.0)
             if source.render:
                 if source.request_method != "GET" or body or source.paginate:
                     raise ValueError("Rendered sources only support unpaginated GET requests")
@@ -487,6 +485,20 @@ class Monitor:
             if not rows and offset < total:
                 raise ValueError(f"{url}: empty page before all {total} jobs were scanned")
             page_key = json.dumps(rows, sort_keys=True)
+            if cursor and rows and (page_key in previous_pages or cursor.invalid_page(rows)):
+                # Preserve any valid leads, then re-read this offset once.
+                # A transient duplicate must not cause an unverified gap.
+                yield response
+                response = normalize_search_response(self.client.fetch(
+                    page_url, source.headers, method=source.request_method, body=body,
+                ))
+                retry = json.loads(response.text)
+                fresh = retry.get("jobPostings")
+                if (not isinstance(fresh, list) or len(fresh) != len(rows) or
+                        retry.get("total", retry.get("maxCount")) != reported_total):
+                    raise ValueError("Workday page changed size during retry")
+                rows = fresh
+                page_key = json.dumps(rows, sort_keys=True)
             if rows and page_key in previous_pages:
                 raise ValueError(f"{url}: pagination repeated a page before completion")
             previous_pages.add(page_key)

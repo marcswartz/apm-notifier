@@ -248,11 +248,29 @@ def _apple_job(client: HttpClient, source: Source, row: dict, roles: RoleFilter)
                requirements=detail, requisition_id=row["positionId"])
 
 
+def _apple_snapshot(client: HttpClient, source: Source, country: str, errors: list[str]) -> Iterator[dict]:
+    # A posting added while paging can shift the entire country directory.
+    # Keep any matches already read, but retry from page one before committing
+    # progress. Never clear a detail failure or a persistent count mismatch.
+    start = len(errors)
+    changed = f"Apple {country} count changed during scan"
+    try:
+        yield from _apple_rows(client, source, country, errors)
+    except ValueError as error:
+        if changed not in errors[start:] or not str(error).startswith(f"Apple {country} returned "):
+            raise
+    if changed in errors[start:] and all(
+        line in (changed, f"Apple {country} missing or repeated job") for line in errors[start:]
+    ):
+        del errors[start:]
+        yield from _apple_rows(client, source, country, errors)
+
+
 def _apple(client: HttpClient, source: Source, roles: RoleFilter, errors: list[str]) -> Iterator[Job]:
     successful = set()
     for country in roles.allowed_countries:
         try:
-            for row in _apple_rows(client, source, country, errors):
+            for row in _apple_snapshot(client, source, country, errors):
                 # A position can be advertised once per office. Its detail page
                 # lists all offices. Retry another office if verification failed.
                 if row.get("positionId") in successful:

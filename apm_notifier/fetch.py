@@ -63,6 +63,10 @@ class HttpClient:
         self.ssl_context = trusted_ssl_context()
         self._linkedin_lock = threading.Lock()
         self._linkedin_next_request = 0.0
+        self._board_pacing = {
+            host: (threading.Lock(), 0.0)
+            for host in ("visa.wd5.myworkdayjobs.com", "nvidia.wd5.myworkdayjobs.com", "jobs.nvidia.com")
+        }
 
     def fetch(
         self,
@@ -78,6 +82,7 @@ class HttpClient:
         for attempt in range(self.attempts):
             try:
                 self._pace_linkedin(url)
+                self._pace_board(url)
                 request = Request(url, data=encoded_body, headers=headers, method=method)
                 with self._open_request(request) as response:
                     response_body = response.read()
@@ -99,7 +104,9 @@ class HttpClient:
                     break
                 retry_after = error.headers.get("Retry-After", "")
                 delay = int(retry_after) if retry_after.isdigit() else 1.5 * (attempt + 1)
-                time.sleep(min(delay, 10) + random.random() / 4)
+                if delay > 10:
+                    break  # Defer to the next scheduled check instead of retrying early.
+                time.sleep(delay + random.random() / 4)
             except (
                 TimeoutError,
                 URLError,
@@ -120,6 +127,18 @@ class HttpClient:
                     time.sleep(1.5 * (attempt + 1) + random.random() / 4)
         detail = str(last_error) if last_error else "unknown fetch error"
         raise FetchError(f"{url}: {detail}") from last_error
+
+    def _pace_board(self, url: str) -> None:
+        """Space out search, detail and retry requests to each rate-limited board."""
+        host = urlsplit(url).hostname
+        if host not in self._board_pacing:
+            return
+        lock, _ = self._board_pacing[host]
+        with lock:
+            delay = self._board_pacing[host][1] - time.monotonic()
+            if delay > 0:
+                time.sleep(delay)
+            self._board_pacing[host] = (lock, time.monotonic() + 1.25)
 
     def _pace_linkedin(self, url: str) -> None:
         """Share one request budget across employer feeds and retries."""

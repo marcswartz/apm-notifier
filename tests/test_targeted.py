@@ -146,6 +146,21 @@ class DirectoryTests(unittest.TestCase):
         self.assertTrue(self.roles.allows_bachelors(jobs[0].requirements))
         self.assertEqual(client.ads, {"0-01": 1, "20-01": 1})
 
+    def test_apple_refreshes_a_shifting_directory_once(self):
+        class Changed(Apple):
+            def fetch(self, url):
+                if self.visited == [1] and "page=2" in url:
+                    self.rows.insert(0, dict(self.rows[0], id="91-01", positionId="91",
+                                             postingTitle="GTM Associate"))
+                return super().fetch(url)
+
+        client = Changed()
+        client.rows[0].update(postingTitle="Marketing Intern")
+        jobs = list(search_jobs(client, APPLE, self.us))
+        self.assertEqual(client.visited, [1, 2, 1, 2])
+        self.assertEqual([job.requisition_id for job in jobs], ["0", "91"])
+        self.assertEqual(client.ads, {"0-01": 1, "91-01": 1})
+
     def test_apple_checks_newest_jobs_and_rotates_older_pages_after_baseline(self):
         with tempfile.TemporaryDirectory() as directory:
             client = Apple(181)

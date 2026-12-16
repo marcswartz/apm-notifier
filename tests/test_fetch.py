@@ -2,12 +2,31 @@ import subprocess
 import io
 import unittest
 from unittest.mock import patch, MagicMock
+from urllib.error import HTTPError
 
-from apm_notifier.fetch import BrowserRenderer, HttpClient
+from apm_notifier.fetch import BrowserRenderer, FetchError, HttpClient
 from urllib.request import Request
 
 
 class BrowserRendererTests(unittest.TestCase):
+    def test_board_pacing_includes_detail_pages_and_is_independent_by_host(self):
+        client = HttpClient(5)
+        with patch("apm_notifier.fetch.time.monotonic", side_effect=(100, 100, 100, 100, 100.5, 101.25)), \
+                patch("apm_notifier.fetch.time.sleep") as sleep:
+            client._pace_board("https://visa.wd5.myworkdayjobs.com/jobs")
+            client._pace_board("https://nvidia.wd5.myworkdayjobs.com/jobs")
+            client._pace_board("https://visa.wd5.myworkdayjobs.com/job/123")
+        sleep.assert_called_once_with(0.75)
+
+    def test_long_retry_after_defers_to_next_scan(self):
+        client = HttpClient(5)
+        url = "https://jobs.nvidia.com/api/pcsx/search"
+        error = HTTPError(url, 429, "Too Many Requests", {"Retry-After": "120"}, None)
+        with patch.object(client, "_open_request", side_effect=error) as request:
+            with self.assertRaisesRegex(FetchError, "429"):
+                client.fetch(url)
+        request.assert_called_once()
+
     def test_linkedin_employer_feeds_share_a_request_budget(self) -> None:
         client = HttpClient(5)
         with patch("apm_notifier.fetch.time.monotonic", side_effect=(100, 100, 101, 103)), patch("apm_notifier.fetch.time.sleep") as sleep:
