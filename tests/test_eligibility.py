@@ -66,6 +66,7 @@ class EligibilityTests(unittest.TestCase):
                      "A bachelor’s degree in business.\nAn advanced degree is required.",
                      "Must be a graduate student.", "Graduate degree required.",
                      "3–5+ years of relevant professional experience.",
+                     "5 or more years of relevant work experience with a bachelor's degree.",
                      "2+ years of product, sales or marketing experience.",
                      "1 year of full-time work experience required.",
                      "Graduation date between December 2024 and December 2026.",

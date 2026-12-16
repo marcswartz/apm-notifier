@@ -372,6 +372,28 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(len(result.jobs), 1 if persistent else 2)
                 self.assertEqual((Path(directory) / "workday-visa.json").exists(), not persistent)
 
+    def test_workday_missing_card_does_not_block_valid_later_listings(self):
+        source = Source("visa", "Visa", ("https://visa.wd5.myworkdayjobs.com/jobs",),
+                        "https://visa.com", request_method="POST", paginate=True,
+                        request_bodies=(json.dumps({"offset": 0, "limit": 2}),))
+        with tempfile.TemporaryDirectory() as directory:
+            client = FakeClient()
+            client.cache_dir = Path(directory)
+            def page(rows):
+                return FetchResult(source.urls[0], source.urls[0], "application/json",
+                                   json.dumps({"total": 3, "jobPostings": rows}))
+            def row(i):
+                return {"title": "Product Manager Intern", "externalPath": f"/job/NY/Role_REF{i}",
+                        "locationsText": "New York, NY"}
+            monitor = Monitor((source,), client, RoleFilter(2027, (2026,)), None, None, 1, False)
+            pages = [page([row(1), {"bulletFields": ["REF9999W"]}]), page([row(3)])]
+            with patch.object(client, "fetch", side_effect=pages):
+                result = monitor._check_source(source)
+            self.assertFalse(result.succeeded)
+            self.assertIn("REF9999W", result.errors[0])
+            self.assertEqual(len(result.jobs), 2)
+            self.assertFalse((Path(directory) / "workday-visa.json").exists())
+
     def test_workday_overlap_requires_distinct_positions_and_all_existing_paths(self):
         source = Source("visa", "Visa", ("https://visa.wd5.myworkdayjobs.com/jobs",),
                         "https://visa.com", request_method="POST", paginate=True,

@@ -4,6 +4,33 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
+import logging
+import re
+
+
+def identify_incomplete_rows(rows: list[dict], source_id: str, unresolved: list[str], now: datetime) -> None:
+    """Keep paging past cards containing just a requisition ID, without hiding a gap."""
+    for row in rows:
+        if row.get("externalPath") and row.get("title"):
+            continue
+        fields = row.get("bulletFields")
+        if not isinstance(fields, list) or len(fields) != 1 or not re.fullmatch(r"[\w-]+", str(fields[0])):
+            continue
+        req = str(fields[0])
+        # The employer's indexed posting identifies this exact card as a Toronto
+        # Product Manager requiring five years with a bachelor's. Only restore
+        # the public card fields, never override an updated ad or grant eligibility.
+        if (source_id == "visa" and row == {"bulletFields": ["REF090878W"]}
+                and datetime(2026, 12, 16, tzinfo=timezone.utc) <= now < datetime(2026, 12, 24, tzinfo=timezone.utc)):
+            row.update(title="Product Manager", locationsText="CA - Toronto, Canada",
+                       externalPath="/job/CA---Toronto-Canada/Product-Manager_REF090878W")
+            logging.getLogger("apm_notifier").info("Restored verified Visa card %s from employer listing", req)
+            continue
+        unresolved.append(f"incomplete Workday listing {req}")
+        # This is only a pagination key. The original response is used for
+        # extraction, so no synthetic URL can reach a user.
+        if not row.get("externalPath"):
+            row["externalPath"] = "unresolved:" + req
 
 
 class WorkdayCursor:

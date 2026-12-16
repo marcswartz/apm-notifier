@@ -272,7 +272,7 @@ _CLEARANCE = re.compile(
 _OPTIONAL = re.compile(r"\b(?:preferred|optional|desirable|a plus|nice to have|not required|not necessary)\b", re.I)
 _PREFERRED = re.compile(r"\b(?:preferred qualifications?|nice to have|bonus (?:points|skills)|preferred experience)\b", re.I)
 _YEARS = re.compile(
-    r"\b(?:[1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\+|plus|(?:-|–|to)\s*\d+\+?)?\s*"
+    r"\b(?:[1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:\+|plus|or more|(?:-|–|to)\s*\d+\+?)?\s*"
     r"(?:years?|yrs?)\b'?(?:[\s,]+[\w-]+){0,18}\s+(?:experience|working|managing|building|leading|in (?:a |the )?(?:marketing|product|growth|GTM))\b", re.I,
 )
 _EARLY = re.compile(

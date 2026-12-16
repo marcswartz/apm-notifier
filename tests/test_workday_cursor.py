@@ -1,11 +1,25 @@
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from apm_notifier.workday_cursor import WorkdayCursor
+from apm_notifier.workday_cursor import WorkdayCursor, identify_incomplete_rows
 
 
 class WorkdayCursorTests(unittest.TestCase):
+    def test_only_exact_verified_card_can_be_recovered_and_evidence_expires(self):
+        for company, day, restored in (("visa", 17, True), ("visa", 24, False), ("nvidia", 17, False)):
+            rows = [{"bulletFields": ["REF090878W"]}]
+            errors = []
+            identify_incomplete_rows(rows, company, errors, datetime(2026, 12, day, tzinfo=timezone.utc))
+            self.assertEqual(not errors, restored)
+            self.assertEqual(rows[0].get("title") == "Product Manager", restored)
+        changed = [{"title": "New Grad Growth", "bulletFields": ["REF090878W"]}]
+        errors = []
+        identify_incomplete_rows(changed, "visa", errors, datetime(2026, 12, 17, tzinfo=timezone.utc))
+        self.assertTrue(errors)
+        self.assertEqual(changed[0]["title"], "New Grad Growth")
+
     def setUp(self):
         cache = TemporaryDirectory()
         self.addCleanup(cache.cleanup)

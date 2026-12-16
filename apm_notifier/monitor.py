@@ -19,7 +19,7 @@ from .models import FetchResult, Job, Source, SourceResult, canonical_url
 from .notify import NotificationManager
 from .state import StateStore
 from .tiktok import normalize_search_response
-from .workday_cursor import WorkdayCursor
+from .workday_cursor import WorkdayCursor, identify_incomplete_rows
 
 
 LOGGER = logging.getLogger("apm_notifier")
@@ -289,7 +289,8 @@ class Monitor:
         if cursor:
             if not errors and fetched == len(source.urls):
                 cursor.save()
-            elif not any("degree check failed" in error or "boundary" in error for error in errors):
+            elif not any("degree check failed" in error or "boundary" in error
+                         or "incomplete Workday listing" in error for error in errors):
                 cursor.checkpoint()
         complete_backup = False
         if errors and source.backup_board and not directory_first:
@@ -484,6 +485,10 @@ class Monitor:
             offset = request_body.get(offset_key, 0)
             if not rows and offset < total:
                 raise ValueError(f"{url}: empty page before all {total} jobs were scanned")
+            if cursor and any(not row.get("externalPath") or not row.get("title") for row in rows):
+                identify_incomplete_rows(rows, source.id, unresolved, cursor.now)
+                if not unresolved:
+                    response = replace(response, text=json.dumps(payload))
             page_key = json.dumps(rows, sort_keys=True)
             extracted = False
             if cursor and rows and (page_key in previous_pages or cursor.invalid_page(rows)):
