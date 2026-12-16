@@ -20,7 +20,8 @@ def search_pages(client: HttpClient, source: Source, index: int) -> Iterator[Fet
         seen: set[str] = set()
         total = None
         offset = 0
-        issue = "pagination limit reached"
+        issue = ""
+        high_water = 0
         for _ in range(100):
             response = normalize_search_response(client.fetch(
                 url, source.headers, method="POST", body=json.dumps({**body, "offset": offset}),
@@ -29,22 +30,28 @@ def search_pages(client: HttpClient, source: Source, index: int) -> Iterator[Fet
             rows = data["jobPostings"]
             if total is None:
                 total = data["total"]
+            high_water = max(high_water, data["total"])
             # Keep individually verifiable matches even if later pages fail.
             yield response
             offset += len(rows)
             seen.update(str(row["id"]) for row in rows)
             if data["total"] != total:
                 issue = "listing count changed"
-            elif len(seen) != offset or offset > total:
+            elif not issue and (len(seen) != offset or offset > total):
                 issue = "repeated or excess listings"
-            elif offset == total:
-                return
-            elif not rows:
+            # A changing directory must not starve the later pages, even
+            # when it changes again during the second pass. Require a
+            # consistent pass for full coverage, never a union of two totals.
+            if offset >= high_water:
+                if not issue:
+                    return
+                break
+            if not rows:
                 issue = "empty page before completion"
-            else:
-                continue
-            break
-        message = f"TikTok query {index + 1}: {issue} ({len(seen)} unique of {total})"
+                break
+        else:
+            issue = "pagination limit reached"
+        message = f"TikTok query {index + 1}: {issue} ({len(seen)} unique of {high_water})"
         if attempt:
             raise ValueError(message)
         logging.getLogger("apm_notifier").info("%s, checking once more", message)

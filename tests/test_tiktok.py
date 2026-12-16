@@ -114,7 +114,7 @@ class TikTokTests(unittest.TestCase):
         def page(ids, total=4):
             return api_response([posting(key, "Marketing Graduate - 2027 Start") for key in ids], total)
 
-        for bad in (page("bc"), page("cd", 5), page("cc"), page("cde")):
+        for bad in (page("bc"), page("cd", 3), page("cc"), page("cde")):
             client = Mock(timeout_seconds=5)
             client.fetch.side_effect = [page("ab"), bad, page("ab"), page("cd"), page("abcd")]
             monitor = Monitor((self.source,), client, self.filter, None, None, 1, True)
@@ -123,6 +123,23 @@ class TikTokTests(unittest.TestCase):
             self.assertEqual(result.fetched_urls, 2)
             self.assertEqual([json.loads(c.kwargs["body"])["offset"] for c in client.fetch.call_args_list],
                              [0, 2, 0, 2, 0])
+
+    def test_moving_count_on_both_passes_still_checks_later_pages(self):
+        def page(ids, total):
+            return api_response([posting(key, "Marketing Graduate - 2027 Start") for key in ids], total)
+
+        client = Mock(timeout_seconds=5)
+        client.fetch.side_effect = [
+            page("ab", 4), page("cd", 5), page("e", 5),
+            page("ab", 5), page("cd", 6), page("ef", 6),
+            page("a", 1),
+        ]
+        result = Monitor((self.source,), client, self.filter, None, None, 1, True)._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertIn("listing count changed", result.errors[0])
+        self.assertEqual([json.loads(c.kwargs["body"])["offset"] for c in client.fetch.call_args_list],
+                         [0, 2, 4, 0, 2, 4, 0])
+        self.assertEqual(len(result.jobs), 6)
 
     def test_persistent_partial_overlap_keeps_verified_matches_and_warns(self):
         def page(ids):
