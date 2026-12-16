@@ -87,6 +87,7 @@ def _oracle(client, source, roles, errors):
         base = source.urls[0] + ",location=" + quote(COUNTRIES[country])
         offset = 0
         total = None
+        restarted = False
         try:
             while total is None or offset < total:
                 url = f"{base},limit=200,offset={offset}"
@@ -94,6 +95,13 @@ def _oracle(client, source, roles, errors):
                 if total is None:
                     total = data["TotalJobsCount"]
                 rows = data["requisitionList"]
+                if data["TotalJobsCount"] != total and not restarted:
+                    # Insertions can shift every subsequent offset. Restart this
+                    # country once, keeping emitted IDs for deduplication.
+                    restarted = True
+                    offset, total = 0, None
+                    seen.clear()
+                    continue
                 if (data["Offset"] != offset or data["TotalJobsCount"] != total
                         or len(rows) != min(200, total - offset)):
                     raise ValueError("incomplete page or count changed")

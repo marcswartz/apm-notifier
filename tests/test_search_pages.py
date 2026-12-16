@@ -174,6 +174,21 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 4)
         self.assertIn("Bachelor", read_description(client, job, source.urls[0]))
 
+    def test_oracle_rechecks_new_listing_after_count_changes_mid_scan(self):
+        old = [{"Id": i, "Title": "Operations"} for i in range(1, 202)]
+        new = [{"Id": 202, "Title": "Growth Graduate", "PrimaryLocationCountry": "US",
+                "PrimaryLocation": "Seattle", "secondaryLocations": []}] + old
+        pages = iter([(old, 0), (new, 200), (new, 0), (new, 200)])
+
+        def fetch(url):
+            rows, offset = next(pages)
+            self.assertTrue(url.endswith(f"offset={offset}"))
+            return {"items": [{"TotalJobsCount": len(rows), "Offset": offset,
+                               "requisitionList": rows[offset:offset + 200]}]}
+
+        matches = list(search_jobs(Client(fetch), SOURCES["oracle"], US))
+        self.assertEqual([j.requisition_id for j in matches], ["202"])
+
     def test_oracle_reports_repeated_pages(self):
         rows = [{"Id": i, "Title": "Retail"} for i in range(200)]
         client = Client(lambda _: {"items": [{"TotalJobsCount": 400, "Offset": 0, "requisitionList": rows}]})
