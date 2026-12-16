@@ -284,8 +284,11 @@ class Monitor:
                 fetched += 1
             except Exception as error:
                 errors.append(str(error))
-        if cursor and not errors and fetched == len(source.urls):
-            cursor.save()
+        if cursor:
+            if not errors and fetched == len(source.urls):
+                cursor.save()
+            elif not any("degree check failed" in error for error in errors):
+                cursor.checkpoint()
         complete_backup = False
         if errors and source.backup_board and not directory_first:
             try:

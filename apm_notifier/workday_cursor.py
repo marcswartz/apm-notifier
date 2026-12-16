@@ -14,6 +14,8 @@ class WorkdayCursor:
         self.query = query
         self.first: list[str] = []
         self.previous: set[str] = set()
+        self.initial = True
+        self.progress = 0
         self.newest = True
         self.cursor = 0
         self.next = 0
@@ -28,6 +30,7 @@ class WorkdayCursor:
                     and isinstance(data["first"], list) and all(isinstance(x, str) for x in data["first"])):
                 self.previous = set(data["first"])
                 self.cursor = data["next"]
+                self.initial = data.get("initial", False)
         except (OSError, ValueError, TypeError, KeyError):
             pass  # A cold start always reads every page.
 
@@ -39,8 +42,10 @@ class WorkdayCursor:
         if not offset:
             self.first = ids
         end = offset + len(rows)
+        self.progress = end
         if end >= total:
             self.next = 0
+            self.initial = False
             return None
         if not self.previous:
             return end
@@ -50,16 +55,25 @@ class WorkdayCursor:
             if not offset or self.seen.isdisjoint(self.previous):
                 return end
             self.newest = False
-            return max(end, self.cursor) if self.cursor < total else end
+            # Recheck one page of overlap when resuming an interrupted baseline.
+            resume = self.cursor - len(rows) if self.initial else self.cursor
+            return max(end, resume) if resume < total else end
         self.rotated += 1
-        if self.rotated >= 3:
+        if not self.initial and self.rotated >= 3:
             self.next = end
             return None
         return end
+
+    def checkpoint(self) -> None:
+        """Remember only fully verified pages after an interrupted first scan."""
+        if self.initial and self.first and self.progress > self.cursor:
+            self.next = self.progress
+            self.save()
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"checked": self.now.isoformat(), "first": self.first,
-                                         "query": self.query, "next": self.next}), encoding="utf-8")
+                                         "query": self.query, "next": self.next,
+                                         "initial": self.initial}), encoding="utf-8")
         temporary.replace(self.path)

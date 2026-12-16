@@ -39,6 +39,14 @@ class WorkdayCursorTests(unittest.TestCase):
         self.assertEqual(self.scan(ids), expected)
         self.assertEqual(self.scan(ids, query="changed"), list(range(0, 20, 2)))
 
+    def test_interrupted_baseline_resumes_with_overlap_and_checks_newest_first(self):
+        cursor = WorkdayCursor(self.path, "visa")
+        for offset in range(0, 10, 2):
+            cursor.advance([{"externalPath": f"/job/{offset + i}"} for i in (0, 1)], offset, 18)
+        cursor.checkpoint()
+        self.assertEqual(self.scan(list(range(18))), [0, 2, 8, 10, 12, 14, 16])
+        self.assertEqual(self.scan(list(range(18))), [0, 2, 4, 6, 8])
+
     def test_bad_cache_or_missing_overlap_forces_full_scan(self):
         self.path.write_text("broken")
         self.assertEqual(self.scan(list(range(14))), list(range(0, 14, 2)))
