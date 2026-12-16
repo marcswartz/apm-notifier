@@ -9,7 +9,7 @@ import re
 import time
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
-from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, uber
+from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, revolut, uber
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
@@ -24,6 +24,7 @@ LOGGER = logging.getLogger("apm_notifier")
 JOB_BOARDS = {
     "hubspot": hubspot.search_jobs,
     "linkedin": linkedin_careers.search_jobs,
+    "revolut": revolut.search_jobs,
     "uber": uber.search_jobs,
 }
 

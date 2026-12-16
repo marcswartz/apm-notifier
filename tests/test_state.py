@@ -9,6 +9,24 @@ from apm_notifier.state import StateStore
 
 
 class StateStoreTests(unittest.TestCase):
+    def test_revolut_switch_preserves_alerts_and_new_same_title_jobs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / "jobs.sqlite3")
+            self.addCleanup(store.close)
+            title = "Graduate Programme 2027: Product Owner (UX)"
+            old = Job("revolut", "Revolut", title,
+                      "https://uk.linkedin.com/jobs/view/graduate-programme-at-revolut-4418824827")
+            store.record_jobs((old,))
+            store.mark_notified(old)
+            base = "https://www.revolut.com/careers/position/"
+            job_id = "48244271-6656-42f9-ab2c-caf4531593d3"
+            direct = Job("revolut", "Revolut", title, base + job_id + "/", requisition_id=job_id)
+            tracker = Job("backcheck", "Revolut", title, base + "product-owner-ux-" + job_id)
+            new = Job("revolut", "Revolut", title, base + "11111111-2222-3333-4444-555555555555")
+            store.record_jobs((direct, tracker, new))
+            self.assertEqual(store.job_counts(), (2, 1))
+            self.assertEqual(store.pending_jobs()[0].url, new.url)
+
     def test_employer_requisition_matches_across_boards_in_either_discovery_order(self) -> None:
         for primary_first in (False, True):
             with self.subTest(primary_first=primary_first), tempfile.TemporaryDirectory() as directory:

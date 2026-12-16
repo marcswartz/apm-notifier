@@ -5,11 +5,10 @@
       "id": "revolut",
       "name": "Revolut",
       "career_url": "https://www.revolut.com/careers/",
-      "paginate": true,
+      "job_board": "revolut",
+      "verify_all_education": true,
       "urls": [
-        "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?f_C=5356541&keywords=product&location=United+States&start=0",
-        "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?f_C=5356541&keywords=product&location=Canada&start=0",
-        "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?f_C=5356541&keywords=product&location=United+Kingdom&start=0"
+        "https://jobs.pointnine.com/jobs?organization.id=21659"
       ]
     },
     {

@@ -17,11 +17,12 @@ The configuration monitors 53 career feeds and job-network targets, including Re
 ## What it does
 
 - Checks the configured career searches every five minutes by default.
-- Scans every result page for configured Workday, Dayforce, LinkedIn, and Disney feeds; resolves anonymous Dayforce search sessions.
+- Scans every result page for configured Workday, Dayforce and Disney feeds and resolves anonymous Dayforce search sessions.
 - Scans TikTok's official public API across the entire campus feed plus an unrestricted graduate search, with all result pages and no upstream city or job-function exclusions. Local role, year, country, and education filters then select relevant openings.
 - Starts TikTok first and sends its new matches as soon as its scan finishes, without waiting for slower company feeds. Qualifications come directly from the API to avoid extra page fetches.
 - If Workday fails, checks Mastercard and Adobe on their own careers sites and Autodesk Canada and NVIDIA on their public employer directories. Visa has a limited fallback for recent employer postings on LinkedIn. A partial search still triggers a coverage warning.
 - Checks HubSpot Careers and LinkedIn's SmartRecruiters directory across all pages and compares Uber's XML feed against its careers sitemap. Missing or repeated results flag incomplete coverage. These three checks run independently of LinkedIn's public job search.
+- Checks [Point Nine's Revolut board](https://jobs.pointnine.com/jobs?organization.id=21659) for the newest postings, dedicated graduate and product searches, and the daily sitemap. Alerts use Revolut application links. The board can lag behind Revolut, so a successful scan verifies the mirror only.
 - Keeps distinct postings with the same title separate and reads all provided locations before filtering.
 - Accepts titles mentioning 2027 or no year and rejects explicitly older-year titles.
 - Rejects non-summer internships, while allowing full-time graduate cohorts that start in fall, winter, or spring.

@@ -50,11 +50,32 @@ _WORKDAY_REQUISITIONS = {
     "visa.wd5.myworkdayjobs.com": r"REF\d+[A-Z]?",
 }
 
+# Previously alerted 2027 UK ads. Match these exact LinkedIn IDs to Revolut's
+# job IDs so the board migration preserves delivery history without merging titles.
+_REVOLUT_LINKEDIN_IDS = {
+    "4418838411": "554c4b14-c988-4c35-bd06-702acf4f36f7",
+    "4418824827": "48244271-6656-42f9-ab2c-caf4531593d3",
+    "4418834492": "9bb26c86-9461-4e89-a460-7dc9a067b018",
+    "4419088946": "d19156aa-506a-4cf5-bea2-2f4c999a1c41",
+}
+
 
 def posting_key(company: str, url: str, requisition_id: str = "") -> tuple[str, str]:
     """Match employer requisitions across boards without merging jobs by title."""
     if not requisition_id:
         parts = urlsplit(url)
+        if normalize_space(company).casefold() == "revolut":
+            if parts.hostname == "uk.linkedin.com":
+                ad = re.fullmatch(r"/jobs/view/(?:[^/]+-)?(\d+)/?", parts.path)
+                if ad:
+                    requisition_id = _REVOLUT_LINKEDIN_IDS.get(ad[1], "")
+            elif parts.hostname == "www.revolut.com":
+                posting = re.search(
+                    r"/careers/(?:position|apply)/(?:[^/]+-)?"
+                    r"([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})/?$", parts.path, re.I,
+                )
+                if posting:
+                    requisition_id = posting[1]
         if parts.hostname in {"boards.greenhouse.io", "job-boards.greenhouse.io"}:
             match = re.fullmatch(r"/cloudflare/jobs/(\d+)/?", parts.path)
             if match:
