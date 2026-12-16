@@ -293,6 +293,12 @@ class RoleFilter:
             return False
         if UNRELATED_JOB_FUNCTION.search(candidate):
             return False
+        # A department name such as "(TikTok-Product-Content Ecosystem)"
+        # does not turn a policy or event job into a product opening.
+        function = re.split(r"[(（]", candidate, maxsplit=1)[0]
+        if re.search(r"\b(?:policy (?:project|operations?)|product policy|event and content operations)\b", function, re.I):
+            if not (PRODUCT_ROLE.search(function) or MARKETING_ROLE.search(function)):
+                return False
         if INTERNSHIP.search(candidate) and NON_SUMMER_TERM.search(candidate) and not SUMMER_TERM.search(candidate):
             return False
         graduate = bool(GRADUATE_MARKER.search(candidate))
@@ -413,13 +419,18 @@ class RoleFilter:
                     continue
                 bachelor = BACHELORS_ALLOWED.search(clause)
                 if bachelor:
-                    if (re.search(r",\s*(?:or|and/or)\b", clause, re.I)
-                            and re.search(r"(?:bachelor(?:'s|s)?|undergraduate)[^,]{0,15},", clause, re.I)
-                            and not re.search(r"\band (?:an? )?(?:master|mba|phd)", clause, re.I)):
+                    # Recognize a list like "Bachelor's, Master's or PhD".
+                    # Only separators and degree terms can join the options.
+                    degrees = sorted([bachelor, *advanced_degrees], key=lambda degree: degree.start())
+                    joins = [clause[a.end():b.start()].strip().lower() for a, b in zip(degrees, degrees[1:])]
+                    if (all(re.fullmatch(r"(?:degree\s*)?(?:,|/|,?\s*(?:or|and/or))", join) for join in joins)
+                            and any("or" in join or "/" in join for join in joins)):
                         continue
                     between = clause[min(bachelor.end(), advanced.end()) : max(bachelor.start(), advanced.start())]
                     # BS/MS and bachelor's or master's qualify; bachelor's AND MBA does not.
-                    if re.search(r"\bor\b|/", between, re.IGNORECASE) and not re.search(r"\band\b", between, re.IGNORECASE):
+                    if re.search(r"\bor\b|/", between, re.IGNORECASE) and not re.search(
+                        r"\band\b|mandatory|must (?:have|hold)|required", between, re.I
+                    ):
                         continue
                 return False
         return True

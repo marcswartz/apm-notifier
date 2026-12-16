@@ -263,6 +263,7 @@ _GRAD_WINDOW = re.compile(
     r"\s*(?:and|through|to|[–—-])\s*(?:\w{3,9} )?(20\d\d)\b", re.I,
 )
 _CLEARANCE = re.compile(
+    r"\b(?:security )?clearance(?: level)?(?: required)?\s*:\s*(?:secret|top secret|TS/SCI|active|confidential)\b|"
     r"\b(?:active|current(?:ly)?(?:\s+hold(?:ing)?)?|existing|valid|possess|already (?:hold|have)|"
     r"must (?:hold|have)|holding)\b[^.;\n]{0,65}\b(?:clearance|TS/SCI|full scope poly(?:graph)?)\b|"
     r"\b(?:clearance|TS/SCI|full scope poly(?:graph)?)\b[^.;\n]{0,50}\b(?:required|mandatory|active|at (?:hire|start))\b|"
@@ -290,7 +291,8 @@ def _requires_later_enrolment(text: str, year: int) -> bool:
         if re.search(
             r"\b(?:return(?:ing)? to (?:school|college|university|an? (?:degree|academic) program)"
             r".{0,55}(?:after|following)|(?:semester|term|quarter).{0,16}(?:left|remaining).{0,22}(?:after|following)|"
-            r"penultimate year|rising (?:junior|senior)s?)\b", line, re.I,
+            r"(?:after|at the end of|following) (?:the |this |your )?(?:internship|work term).{0,50}"
+            r"return to (?:school|college|university)|penultimate year|rising (?:junior|senior)s?)\b", line, re.I,
         ):
             return True
         date = re.search(
@@ -341,9 +343,6 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
             r"\b(?:can|may|or|must) obtain\b|no (?:active )?(?:security )?clearance", line, re.I,
         ):
             return False
-        if re.search(r"\b(?:pursuing|enrolled in|must have|must hold)\b.{0,60}\b(?:an? )?(?:master's|MBA|PhD)\b", line, re.I):
-            if not BACHELORS_ALLOWED.search(line) and not _OPTIONAL.search(line):
-                return False
         if (ADVANCED_DEGREE.search(line) or re.search(
             r"\b(?:graduate[- ](?:level|students?|degree)|postgraduate|advanced degree|doctoral)\b", line, re.I,
         )) and not BACHELORS_ALLOWED.search(line):
@@ -360,6 +359,7 @@ def eligible(roles: RoleFilter, title: str, description: str) -> bool:
         if _requires_later_enrolment(text, roles.target_year):
             return False
         if re.search(r"\b(?:[6-9]|1[0-9])[- ]months? (?:industrial )?(?:internship|co-op|placement)\b|"
+                     r"\b(?:internship|co-op|placement)(?: (?:duration|length))?[: -]+(?:[6-9]|1[0-9])[- ]months?\b|"
                      r"\b(?:industrial placement year|year[- ]long (?:placement|internship))\b", title + "\n" + text, re.I):
             return False
         terms = re.findall(r"\bsummer (20\d\d)\b", title + " " + text, re.I)

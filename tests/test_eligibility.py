@@ -31,6 +31,9 @@ class EligibilityTests(unittest.TestCase):
                     self.assertTrue(_matches_title(ROLES, title, source))
                     self.assertTrue(eligible(ROLES, title, OPEN))
             for title in ("Product Manager Intern - Fall 2027", "GTM Internship, Spring 2027",
+                          "Global Content Ecosystem Policy Operation Graduate (TikTok-Product-Content Ecosystem)",
+                          "NA Regional & Product Policy Project Intern - 2027 Start",
+                          "Gaming Event and Content Operations Project Intern (TikTok Product-Gaming)",
                           "Senior Growth Analyst", "Growth Engineer, New Grad", "Marketing Intern 2026",
                           "Product Designer New Grad", "Growth Intern - Winter 2027",
                           "Marketing Supervisor", "Product Security Intern"):
@@ -47,6 +50,7 @@ class EligibilityTests(unittest.TestCase):
         for line in ("Active Full Scope Poly Level clearance.",
                      "Must already possess a Top Secret clearance.",
                      "Must hold an active U.S. Government security clearance.",
+                     "Security clearance: Secret",
                      "A current TS/SCI clearance is required.", "Security clearance required at start.",
                      "Must hold active security clearance", "This position requires a Secret clearance."):
             with self.subTest(line=line):
@@ -70,6 +74,8 @@ class EligibilityTests(unittest.TestCase):
                 self.assertFalse(eligible(ROLES, "Growth Analyst New Grad", text))
         for text in (OPEN, "Bachelor’s degree required, MBA preferred.",
                      "Minimum qualifications: BS/MS in marketing.", "0-2 years of marketing experience.",
+                     "Minimum qualifications: Bachelor's, Master's or PhD.",
+                     "Required qualifications: BS, MS, MBA, or PhD.",
                      "B.S. or M.S. in Business.", "Preferred qualifications:\nMBA or PhD.",
                      "Undergraduate or graduate students are welcome.",
                      "Graduation date between December 2026 and May 2027."):
@@ -82,6 +88,7 @@ class EligibilityTests(unittest.TestCase):
     def test_summer_eligibility_for_graduating_class(self):
         title = "Growth Intern, Summer 2027"
         for text in ("Must be returning to school after the internship.",
+                     "At the end of the internship, you must return to school to continue your education.",
                      "Must be graduating between December 2027 and May 2028.",
                      "Graduating in 2028.", "Must be a rising junior."):
             self.assertFalse(eligible(ROLES, title, text), text)
