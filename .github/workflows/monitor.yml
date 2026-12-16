@@ -16,12 +16,17 @@ on:
         required: false
         type: boolean
         default: false
+      history_company:
+        description: Read-only notification history for an exact company name
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.show_tiktok_history && 'apm-notifier-history' || 'apm-notifier' }}
+  group: ${{ (inputs.show_tiktok_history || inputs.history_company) && 'apm-notifier-history' || 'apm-notifier' }}
   cancel-in-progress: false
 
 jobs:
@@ -56,7 +61,7 @@ jobs:
             apm-notifier-state-
 
       - name: Validate cloud configuration
-        if: ${{ !inputs.show_tiktok_history }}
+        if: ${{ !inputs.show_tiktok_history && !inputs.history_company }}
         shell: bash
         run: |
           set -euo pipefail
@@ -71,20 +76,22 @@ jobs:
       - name: Verify monitoring rules
         run: python3 -m unittest discover -s tests -q
 
-      - name: Report restored TikTok notification history
-        if: ${{ inputs.show_tiktok_history }}
-        run: python3 -m apm_notifier history --company TikTok
+      - name: Report restored notification history
+        if: ${{ inputs.show_tiktok_history || inputs.history_company }}
+        env:
+          HISTORY_COMPANY: ${{ inputs.history_company || 'TikTok' }}
+        run: python3 -m apm_notifier history --company "$HISTORY_COMPANY"
 
       - name: Check career pages and deliver new alerts
-        if: ${{ !inputs.show_tiktok_history }}
+        if: ${{ !inputs.show_tiktok_history && !inputs.history_company }}
         run: python3 -m apm_notifier run --once
 
       - name: Send requested cloud test notification
-        if: ${{ inputs.send_test_notification && !inputs.show_tiktok_history }}
+        if: ${{ inputs.send_test_notification && !inputs.show_tiktok_history && !inputs.history_company }}
         run: python3 -m apm_notifier test-notification
 
       - name: Save notification history
-        if: ${{ always() && !inputs.show_tiktok_history }}
+        if: ${{ always() && !inputs.show_tiktok_history && !inputs.history_company }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: data
