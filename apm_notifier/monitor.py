@@ -7,6 +7,7 @@ import logging
 import json
 import re
 import time
+from pathlib import Path
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
 from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, revolut, uber
@@ -18,6 +19,7 @@ from .models import FetchResult, Job, Source, SourceResult, canonical_url
 from .notify import NotificationManager
 from .state import StateStore
 from .tiktok import normalize_search_response
+from .workday_cursor import WorkdayCursor
 
 
 LOGGER = logging.getLogger("apm_notifier")
@@ -215,14 +217,15 @@ class Monitor:
             elapsed = time.monotonic() - started
             time.sleep(max(1, interval_seconds - elapsed))
 
-    def _source_jobs(self, source: Source, index: int, url: str) -> Iterator[Job]:
+    def _source_jobs(self, source: Source, index: int, url: str,
+                     cursor: WorkdayCursor | None = None) -> Iterator[Job]:
         if source.job_board:
             reader = JOB_BOARDS.get(source.job_board)
             if reader is None:
                 raise ValueError(f"Unknown job board: {source.job_board}")
             yield from reader(self.client, source, self.role_filter)
             return
-        for response in self._source_responses(source, index, url):
+        for response in self._source_responses(source, index, url, cursor):
             yield from extract_jobs(
                 response.text, response.content_type, source, response.final_url, self.role_filter,
             )
@@ -243,13 +246,19 @@ class Monitor:
                 return SourceResult(source, tuple(jobs.values()), 0, complete_backup=True)
             except Exception as error:
                 LOGGER.warning("%s directory unavailable, checking Workday: %s", source.name, error)
+        directory = getattr(self.client, "cache_dir", None)
+        cursor = None
+        if (source.id in {"visa", "salesforce", "nvidia"} and source.paginate
+                and len(source.request_bodies) == 1 and isinstance(directory, (str, Path))):
+            cursor = WorkdayCursor(Path(directory) / f"workday-{source.id}.json",
+                                    source.urls[0] + source.request_bodies[0])
         for index, url in enumerate(source.urls):
             try:
                 if source.require_early_career and source.id.endswith("community-backcheck"):
                     self._check_community(source, index, url, jobs, errors)
                     fetched += 1
                     continue
-                for job in self._source_jobs(source, index, url):
+                for job in self._source_jobs(source, index, url, cursor):
                     if source.verify_job_links and not self.client.url_exists(job.url):
                         LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
                         continue
@@ -275,6 +284,8 @@ class Monitor:
                 fetched += 1
             except Exception as error:
                 errors.append(str(error))
+        if cursor and not errors and fetched == len(source.urls):
+            cursor.save()
         complete_backup = False
         if errors and source.backup_board and not directory_first:
             try:
@@ -365,7 +376,8 @@ class Monitor:
             detail = self.client.fetch(job.url).text
         return self.role_filter.allows_bachelors(detail, title=job.title)
 
-    def _source_responses(self, source: Source, index: int, url: str) -> Iterator[FetchResult]:
+    def _source_responses(self, source: Source, index: int, url: str,
+                          cursor: WorkdayCursor | None = None) -> Iterator[FetchResult]:
         if source.id == "ea" and source.paginate:
             yield from ea.search_pages(self.client, url)
             return
@@ -463,9 +475,10 @@ class Monitor:
                 raise ValueError(f"{url}: pagination repeated a page before completion")
             previous_pages.add(page_key)
             yield response
-            if offset + len(rows) >= total:
+            next_offset = cursor.advance(rows, offset, total) if cursor else offset + len(rows)
+            if next_offset is None or next_offset >= total:
                 return
-            request_body[offset_key] = offset + len(rows)
+            request_body[offset_key] = next_offset
             body = json.dumps(request_body)
         raise ValueError(f"{url}: pagination exceeded {limit} pages; scan incomplete")
 
