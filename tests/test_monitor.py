@@ -372,6 +372,34 @@ class MonitorTests(unittest.TestCase):
                 self.assertEqual(len(result.jobs), 1 if persistent else 2)
                 self.assertEqual((Path(directory) / "workday-visa.json").exists(), not persistent)
 
+    def test_workday_overlap_requires_distinct_positions_and_all_existing_paths(self):
+        source = Source("visa", "Visa", ("https://visa.wd5.myworkdayjobs.com/jobs",),
+                        "https://visa.com", request_method="POST", paginate=True,
+                        request_bodies=(json.dumps({"offset": 0, "limit": 20}),))
+        for changed in (True, False):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as directory:
+                client = FakeClient()
+                client.cache_dir = Path(directory)
+                def fetch(url, headers, method, body):
+                    offset = json.loads(body)["offset"]
+                    ids = list(range(offset, min(40, offset + 20)))
+                    if offset == 20:
+                        ids[8] = ids[7]
+                    if offset == 30 and changed:
+                        ids[-1] = 99
+                    rows = [{"title": "Product Manager Intern", "externalPath": f"/job/NY/Role_REF{i}",
+                             "locationsText": "New York, NY"} for i in ids]
+                    return FetchResult(url, url, "application/json",
+                                       json.dumps({"total": 40 if not offset else 0, "jobPostings": rows}))
+                monitor = Monitor((source,), client, RoleFilter(2027, (2026,)), None, None, 1, False)
+                with patch.object(client, "fetch", side_effect=fetch):
+                    result = monitor._check_source(source)
+                self.assertEqual(result.succeeded, not changed)
+                if not changed:
+                    self.assertEqual(len(result.jobs), 40)
+                else:
+                    self.assertIn("could not be verified", result.errors[0])
+
     def test_scans_later_pages_and_rejects_repeated_pages(self) -> None:
         for offset_key, total_key in (("offset", "total"), ("paginationStart", "maxCount")):
             for repeated in (False, True):

@@ -485,9 +485,11 @@ class Monitor:
             if not rows and offset < total:
                 raise ValueError(f"{url}: empty page before all {total} jobs were scanned")
             page_key = json.dumps(rows, sort_keys=True)
+            extracted = False
             if cursor and rows and (page_key in previous_pages or cursor.invalid_page(rows)):
                 # Preserve any valid leads, then re-read this offset once.
                 # A transient duplicate must not cause an unverified gap.
+                original = {row.get("externalPath") for row in rows}
                 yield response
                 response = normalize_search_response(self.client.fetch(
                     page_url, source.headers, method=source.request_method, body=body,
@@ -498,11 +500,35 @@ class Monitor:
                         retry.get("total", retry.get("maxCount")) != reported_total):
                     raise ValueError("Workday page changed size during retry")
                 rows = fresh
+                if cursor.invalid_page(rows) and offset >= 10 and len(rows) == 20:
+                    # Workday sometimes repeats an ad within one offset. Check
+                    # the same 20 positions using two pages shifted by half.
+                    # Only use the replacement if it accounts for every valid
+                    # original ad and all 20 positions are now distinct.
+                    yield response
+                    halves = []
+                    for shift, part in ((-10, slice(10, 20)), (10, slice(0, 10))):
+                        shifted = normalize_search_response(self.client.fetch(
+                            page_url, source.headers, method=source.request_method,
+                            body=json.dumps({**request_body, offset_key: offset + shift}),
+                        ))
+                        data = json.loads(shifted.text)
+                        if data.get("total") not in (0, total) or not isinstance(data.get("jobPostings"), list):
+                            raise ValueError("Workday directory changed during overlap check")
+                        yield shifted
+                        halves.extend(data["jobPostings"][part])
+                    original.update(row.get("externalPath") for row in rows)
+                    if (len(halves) != len(rows) or cursor.invalid_page(halves)
+                            or not original.issubset(row.get("externalPath") for row in halves)):
+                        raise ValueError(f"Workday offset {offset} could not be verified by overlapping pages")
+                    rows = halves
+                    extracted = True
                 page_key = json.dumps(rows, sort_keys=True)
             if rows and page_key in previous_pages:
                 raise ValueError(f"{url}: pagination repeated a page before completion")
             previous_pages.add(page_key)
-            yield response
+            if not extracted:
+                yield response
             overlap = None
             if cursor and (boundary := cursor.boundary(rows, offset)) is not None:
                 bridge = self.client.fetch(page_url, source.headers, method=source.request_method,
