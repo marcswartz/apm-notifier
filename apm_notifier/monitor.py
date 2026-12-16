@@ -9,7 +9,7 @@ import re
 import time
 
 from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, response_has_job_signal
-from . import ea, eightfold, partner_boards, phenom
+from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, uber
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .fetch import BrowserRenderer, HttpClient
 from .filtering import RoleFilter
@@ -20,6 +20,12 @@ from .tiktok import normalize_search_response
 
 
 LOGGER = logging.getLogger("apm_notifier")
+
+JOB_BOARDS = {
+    "hubspot": hubspot.search_jobs,
+    "linkedin": linkedin_careers.search_jobs,
+    "uber": uber.search_jobs,
+}
 
 BACKUP_SEARCHES = {
     "eightfold": eightfold.search_jobs,
@@ -176,6 +182,18 @@ class Monitor:
             elapsed = time.monotonic() - started
             time.sleep(max(1, interval_seconds - elapsed))
 
+    def _source_jobs(self, source: Source, index: int, url: str) -> Iterator[Job]:
+        if source.job_board:
+            reader = JOB_BOARDS.get(source.job_board)
+            if reader is None:
+                raise ValueError(f"Unknown job board: {source.job_board}")
+            yield from reader(self.client, source, self.role_filter)
+            return
+        for response in self._source_responses(source, index, url):
+            yield from extract_jobs(
+                response.text, response.content_type, source, response.final_url, self.role_filter,
+            )
+
     def _check_source(self, source: Source) -> SourceResult:
         jobs: dict[str, Job] = {}
         errors: list[str] = []
@@ -183,36 +201,29 @@ class Monitor:
         education_checks: dict[str, bool] = {}
         for index, url in enumerate(source.urls):
             try:
-                for response in self._source_responses(source, index, url):
-                    for job in extract_jobs(
-                        response.text,
-                        response.content_type,
-                        source,
-                        response.final_url,
-                        self.role_filter,
+                for job in self._source_jobs(source, index, url):
+                    if source.verify_job_links and not self.client.url_exists(job.url):
+                        LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
+                        continue
+                    if source.verify_all_education or (
+                        source.verify_graduate_education
+                        and (source.backup_board or self.role_filter.is_graduate_role(job.title))
                     ):
-                        if source.verify_job_links and not self.client.url_exists(job.url):
-                            LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
-                            continue
-                        if source.verify_all_education or (
-                            source.verify_graduate_education
-                            and (source.backup_board or self.role_filter.is_graduate_role(job.title))
-                        ):
-                            if job.fingerprint not in education_checks:
-                                try:
-                                    education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
-                                except Exception as error:
-                                    # An unavailable detail page shouldn't hide later jobs on the board.
-                                    errors.append(f"{job.url}: degree check failed: {error}")
-                                    continue
-                            if not education_checks[job.fingerprint]:
-                                LOGGER.info(
-                                    "Skipping postgraduate-only role: %s — %s",
-                                    source.name,
-                                    job.title,
-                                )
+                        if job.fingerprint not in education_checks:
+                            try:
+                                education_checks[job.fingerprint] = self._bachelors_eligible(job, url)
+                            except Exception as error:
+                                # An unavailable detail page shouldn't hide later jobs on the board.
+                                errors.append(f"{job.url}: degree check failed: {error}")
                                 continue
-                        jobs[job.fingerprint] = job
+                        if not education_checks[job.fingerprint]:
+                            LOGGER.info(
+                                "Skipping postgraduate-only role: %s — %s",
+                                source.name,
+                                job.title,
+                            )
+                            continue
+                    jobs[job.fingerprint] = job
                 fetched += 1
             except Exception as error:
                 errors.append(str(error))

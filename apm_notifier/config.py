@@ -141,6 +141,9 @@ def load_sources(path: Path) -> tuple[Source, ...]:
         urls = tuple(str(url).strip() for url in item.get("urls", []) if str(url).strip())
         if not urls:
             raise ValueError(f"Source {source_id} has no URLs")
+        job_board = str(item.get("job_board", "")).strip()
+        if job_board and len(urls) != 1:
+            raise ValueError(f"Source {source_id} must have one directory URL for {job_board}")
         request_method = str(item.get("request_method", "GET")).strip().upper()
         if request_method not in {"GET", "POST"}:
             raise ValueError(f"Source {source_id} has unsupported request_method {request_method}")
@@ -175,6 +178,7 @@ def load_sources(path: Path) -> tuple[Source, ...]:
                 paginate=bool(item.get("paginate", False)),
                 priority=bool(item.get("priority", False)),
                 backup_board=str(item.get("backup_board", "")),
+                job_board=job_board,
             )
         )
     return tuple(source for source in sources if source.enabled)

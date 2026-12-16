@@ -99,6 +99,12 @@ class SaveEnvironmentTests(unittest.TestCase):
         self.assertTrue(any('"jobFamilyGroup"' in body for body in mastercard.request_bodies))
         self.assertTrue(by_id["questrade"].paginate)
         self.assertIn("revolut", by_id)
+        for key in ("hubspot", "uber", "linkedin"):
+            source = by_id[key]
+            self.assertEqual(source.job_board, key)
+            self.assertTrue(source.verify_all_education)
+            self.assertEqual(len(source.urls), 1)
+            self.assertNotIn("linkedin.com/jobs-guest", source.urls[0])
         self.assertIn("newgrad-community-backcheck", by_id)
         self.assertEqual(len(sources), 53)
 

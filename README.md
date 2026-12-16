@@ -21,7 +21,7 @@ The configuration monitors 53 career feeds and job-network targets, including Re
 - Scans TikTok's official public API across the entire campus feed plus an unrestricted graduate search, with all result pages and no upstream city or job-function exclusions. Local role, year, country, and education filters then select relevant openings.
 - Starts TikTok first and sends its new matches as soon as its scan finishes, without waiting for slower company feeds. Qualifications come directly from the API to avoid extra page fetches.
 - If Workday fails, checks Mastercard and Adobe on their own careers sites and Autodesk Canada and NVIDIA on their public employer directories. Visa has a limited fallback for recent employer postings on LinkedIn. A partial search still triggers a coverage warning.
-- Uses employer-published LinkedIn feeds for Revolut, Uber, and HubSpot where direct feeds are blocked or retired.
+- Checks HubSpot Careers and LinkedIn's SmartRecruiters directory across all pages and compares Uber's XML feed against its careers sitemap. Missing or repeated results flag incomplete coverage. These three checks run independently of LinkedIn's public job search.
 - Keeps distinct postings with the same title separate and reads all provided locations before filtering.
 - Accepts titles mentioning 2027 or no year and rejects explicitly older-year titles.
 - Rejects non-summer internships, while allowing full-time graduate cohorts that start in fall, winter, or spring.

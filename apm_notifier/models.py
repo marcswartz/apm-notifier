@@ -88,6 +88,7 @@ class Source:
     backup_board: str = ""
     include_general_product_roles: bool = False
     verify_all_education: bool = False
+    job_board: str = ""
 
 
 @dataclass(frozen=True)
