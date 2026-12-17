@@ -86,6 +86,21 @@ class ListingsTests(TestCase):
             with self.assertRaises(ValueError):
                 next(jobs)
 
+    def test_bloomberg_recovers_a_changed_count_without_repeating_alerts(self):
+        first = '<div aria-label="2 results"></div>'
+        updated = '<div aria-label="3 results"></div>'
+        client = Client({
+            BLOOMBERG: first + card(1),
+            BLOOMBERG + "?jobRecordsPerPage=12&jobOffset=1": updated + card(1),
+            **{BLOOMBERG_AD + str(i): bloomberg_detail("Bachelor's degree.") for i in (1, 2, 3)},
+        })
+        jobs = search_jobs(client, self.bloomberg, ROLES)
+        self.assertEqual(next(jobs).requisition_id, "1")
+        client.responses[BLOOMBERG] = updated + card(3) + card(1) + card(2)
+        self.assertEqual([job.requisition_id for job in jobs], ["3", "2"])
+        self.assertEqual(client.calls.count(BLOOMBERG), 2)
+        self.assertEqual(client.calls.count(BLOOMBERG_AD + "1"), 1)
+
     def test_bloomberg_unavailable_job_detail_does_not_hide_next_match(self):
         client = Client({
             BLOOMBERG: '<div aria-label="2 results"></div>' + card(1) + card(2),

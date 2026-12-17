@@ -22,7 +22,27 @@ BLOOMBERG_AD = re.compile(r"https://bloomberg\.avature\.net/careers/JobDetail/[^
 ARTICLE = re.compile(r'<article\b[^>]*class="[^"]*\barticle--(\w+)\b[^"]*"[^>]*>(.*?)</article>', re.S)
 
 
+class _BloombergCountChanged(ValueError):
+    pass
+
+
 def _bloomberg_cards(client: HttpClient, url: str) -> Iterator[tuple[str, str, str, str]]:
+    # New listings can shift every offset. Restart once, retaining the jobs
+    # already read without fetching their descriptions a second time.
+    emitted = set()
+    for attempt in range(2):
+        try:
+            for card in _bloomberg_pass(client, url):
+                if card not in emitted:
+                    emitted.add(card)
+                    yield card
+            return
+        except _BloombergCountChanged:
+            if attempt:
+                raise
+
+
+def _bloomberg_pass(client: HttpClient, url: str) -> Iterator[tuple[str, str, str, str]]:
     seen = set()
     total = None
     while total is None or len(seen) < total:
@@ -35,7 +55,7 @@ def _bloomberg_cards(client: HttpClient, url: str) -> Iterator[tuple[str, str, s
         if total is None:
             total = actual
         if actual != total:
-            raise ValueError("Bloomberg search count changed during pagination")
+            raise _BloombergCountChanged("Bloomberg search count changed during pagination")
         before = len(seen)
         for kind, article in ARTICLE.findall(html):
             if kind != "result":

@@ -24,6 +24,10 @@ from .workday_cursor import WorkdayCursor
 
 LOGGER = logging.getLogger("apm_notifier")
 
+# Leave time for in-flight HTTP requests, delivery and saving history before
+# the next five-minute dispatch. The main employer feeds have their own limits.
+COMMUNITY_LOOKUP_SECONDS = 180
+
 JOB_BOARDS = {
     "search-pages": search_pages.search_jobs,
     "targeted": targeted.search_jobs,
@@ -73,6 +77,7 @@ class Monitor:
         self.concurrency = concurrency
         self.alert_on_first_run = alert_on_first_run
         self.browser = BrowserRenderer(client.timeout_seconds)
+        self._notified: frozenset[tuple[str, str]] = frozenset()
         # The same career site can have several searches with different matching rules.
         sites: dict[tuple[str, str], list[str]] = {}
         for source in sources:
@@ -88,8 +93,12 @@ class Monitor:
         health_failures = 0
         attempted_alerts: set[str] = set()
         attempted_health: set[tuple[str, ...]] = set()
+        self._notified = frozenset() if dry_run else self.store.notified_postings()
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
-            sources = sorted(self.sources, key=lambda source: not source.priority)
+            # Start the two long feeds early only if a worker remains for employers.
+            sources = sorted(self.sources, key=lambda source: (
+                not source.priority, self.concurrency > 2 and not source.id.endswith("community-backcheck"),
+            ))
             futures = {executor.submit(self._check_source, source): source for source in sources}
             for future in as_completed(futures):
                 source = futures[future]
@@ -120,7 +129,10 @@ class Monitor:
                             health_failures += 1
                         if outcome.errors:
                             LOGGER.error("Health alert failed: %s", "; ".join(outcome.errors))
-                    if source.priority:
+                    # A slow backup list must not hold up a verified employer alert.
+                    if result.jobs and (source.priority or (
+                        source.require_early_career and not source.id.endswith("backcheck")
+                    )):
                         self.store.record_jobs(result.jobs)
                         if not baseline_only:
                             delivered += self._deliver_pending_jobs(attempted_alerts, result.jobs)
@@ -343,27 +355,62 @@ class Monitor:
 
     def _check_community(self, source: Source, index: int, url: str,
                          jobs: dict[str, Job], errors: list[str]) -> None:
+        deadline = time.monotonic() + COMMUNITY_LOOKUP_SECONDS
         candidates = {job.role_key: job for job in self._source_jobs(source, index, url)}
+        client = self.client.for_community_details() if isinstance(self.client, HttpClient) else self.client
+        directory = getattr(self.client, "cache_dir", None)
+        path = Path(directory) / f"deferred-{source.id}-{index}.json" if isinstance(directory, (str, Path)) else None
+        previous = []
+        if path and path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, list) and all(isinstance(item, str) for item in data):
+                    previous = data
+            except (OSError, ValueError):
+                LOGGER.warning("Cannot restore %s lookup order. Checking fresh list.", source.name)
 
-        def verify(job: Job) -> Job | None:
+        # Rotate a backlog in its original order even when the same hosts stay
+        # slow. Only IDs are persisted. Every qualification decision is fresh.
+        rank = {key: i for i, key in enumerate(previous)}
+        ordered = sorted(candidates.values(), key=lambda job: (
+            job.role_key in self._notified or posting_key(job.company, job.url) in self._notified,
+            rank.get(job.fingerprint, len(rank)),
+        ))
+        deferred = set()
+
+        def verify(job: Job) -> tuple[bool, Job | None]:
+            if time.monotonic() >= deadline:
+                return False, None
             if not self.role_filter.allows_bachelors("", job.title):
-                return None
-            if source.verify_job_links and not self.client.url_exists(job.url):
-                return None
-            return self._verified_job(source, job, url)
+                return True, None
+            if source.verify_job_links and not client.url_exists(job.url, timeout=3):
+                return True, None
+            return True, self._verified_job(source, job, url, client)
 
-        # A long employer timeout must not stop the remainder of the backup list.
-        with ThreadPoolExecutor(max_workers=min(3, self.concurrency)) as pool:
-            pending = {pool.submit(verify, job): job for job in candidates.values()}
+        with ThreadPoolExecutor(max_workers=min(5, self.concurrency)) as pool:
+            pending = {pool.submit(verify, job): job for job in ordered}
             for future in as_completed(pending):
                 job = pending[future]
                 try:
-                    if checked := future.result():
+                    started, checked = future.result()
+                    if not started:
+                        deferred.add(job.fingerprint)
+                    elif checked:
                         jobs[job.fingerprint] = checked
                 except Exception as error:
                     errors.append(f"{job.url}: degree check failed: {error}")
+        if deferred:
+            errors.append(f"{len(deferred)} community detail checks deferred to next scan")
+        if path and deferred:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_suffix(".tmp")
+            temp.write_text(json.dumps([j.fingerprint for j in ordered if j.fingerprint in deferred]),
+                            encoding="utf-8")
+            temp.replace(path)
+        elif path:
+            path.unlink(missing_ok=True)
 
-    def _verified_job(self, source: Source, job: Job, search_url: str) -> Job | None:
+    def _verified_job(self, source: Source, job: Job, search_url: str, client: HttpClient | None = None) -> Job | None:
         if not source.require_early_career:
             return job if self._bachelors_eligible(job, search_url) else None
         if not self.role_filter.allows_bachelors("", job.title):
@@ -372,7 +419,7 @@ class Monitor:
             if source.id in {"meta", "microsoft"} and source.render:
                 detail = eligibility._job_text(self.browser.fetch(job.url).text, job.url)
             else:
-                detail = eligibility.read_description(self.client, job, search_url)
+                detail = eligibility.read_description(client or self.client, job, search_url)
         except eligibility.PostingClosed:
             return None
         if not eligibility.eligible(self.role_filter, job.title, detail):

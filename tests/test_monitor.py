@@ -208,6 +208,36 @@ class MonitorTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_employer_delivery_does_not_wait_for_a_slow_community_feed(self):
+        direct = Source("example", "Example", ("https://example.org",), "https://example.org",
+                        require_early_career=True)
+        backup = Source("newgrad-community-backcheck", "Community", ("https://example.com",),
+                        "https://example.com", require_early_career=True)
+        job = Job(direct.id, direct.name, "Marketing Graduate", "https://example.org/jobs/1")
+        sent = threading.Event()
+        store = StateStore(Path(":memory:"))
+        self.addCleanup(store.close)
+        notifier = FakeNotifier()
+        monitor = Monitor((direct, backup), FakeClient(), RoleFilter(2027, (2026,)), store, notifier, 2, True)
+
+        def check(source):
+            if source == direct:
+                return SourceResult(source, (job,), 1)
+            if not sent.wait(timeout=2):
+                raise RuntimeError("Employer alert did not arrive during the community check")
+            duplicate = Job(backup.id, job.company, "Graduate Marketing", job.url)
+            return SourceResult(source, (duplicate,), 1)
+
+        def send(ready):
+            sent.set()
+            return NotificationOutcome(delivered=True)
+
+        with patch.object(monitor, "_check_source", side_effect=check), \
+                patch.object(notifier, "send_job", side_effect=send) as delivery:
+            summary = monitor.run_once()
+        delivery.assert_called_once_with(job)
+        self.assertEqual((summary.sources_ok, summary.alerts_delivered, summary.alerts_pending), (2, 1, 0))
+
     def test_priority_source_is_submitted_first_with_one_worker(self) -> None:
         priority = Source("tiktok", "TikTok", ("https://example.com/priority",), "https://example.com", priority=True)
         regular = Source("regular", "Regular", ("https://example.com/regular",), "https://example.com")
@@ -217,10 +247,12 @@ class MonitorTests(unittest.TestCase):
             checked.append(source.id)
             return SourceResult(source, (), 1)
 
-        monitor = Monitor((regular, priority), FakeClient(), RoleFilter(2027, (2026,)), None, None, 1, True)
+        community = Source("newgrad-community-backcheck", "Community", ("https://example.com/list",),
+                           "https://example.com")
+        monitor = Monitor((regular, community, priority), FakeClient(), RoleFilter(2027, (2026,)), None, None, 1, True)
         with patch.object(monitor, "_check_source", side_effect=check_source), patch.object(monitor, "_print_dry_run"):
             monitor.run_once(dry_run=True)
-        self.assertEqual(checked, ["tiktok", "regular"])
+        self.assertEqual(checked, ["tiktok", "regular", "newgrad-community-backcheck"])
 
     def test_priority_source_honors_baseline_and_dry_run(self) -> None:
         priority = Source("tiktok", "TikTok", ("https://example.com/priority",), "https://example.com", priority=True)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy
 import json
 import http.cookiejar
 from http.client import IncompleteRead
@@ -61,12 +62,18 @@ class HttpClient:
         self.timeout_seconds = timeout_seconds
         self.attempts = attempts
         self.ssl_context = trusted_ssl_context()
-        self._linkedin_lock = threading.Lock()
-        self._linkedin_next_request = 0.0
         self._board_pacing = {
             host: (threading.Lock(), 0.0)
-            for host in ("visa.wd5.myworkdayjobs.com", "nvidia.wd5.myworkdayjobs.com", "jobs.nvidia.com")
+            for host in ("visa.wd5.myworkdayjobs.com", "nvidia.wd5.myworkdayjobs.com", "jobs.nvidia.com",
+                         "linkedin.com")
         }
+
+    def for_community_details(self) -> HttpClient:
+        """Short requests for the supplementary feeds, sharing the same site pacing."""
+        client = copy(self)
+        client.timeout_seconds = min(8, self.timeout_seconds)
+        client.attempts = 1
+        return client
 
     def fetch(
         self,
@@ -131,25 +138,24 @@ class HttpClient:
     def _pace_board(self, url: str) -> None:
         """Space out search, detail and retry requests to each rate-limited board."""
         host = urlsplit(url).hostname
-        if host not in self._board_pacing:
+        if host not in self._board_pacing or host == "linkedin.com":
             return
+        self._pace(host, 1.25)
+
+    def _pace(self, host: str, interval: float) -> None:
         lock, _ = self._board_pacing[host]
         with lock:
             delay = self._board_pacing[host][1] - time.monotonic()
             if delay > 0:
                 time.sleep(delay)
-            self._board_pacing[host] = (lock, time.monotonic() + 1.25)
+            self._board_pacing[host] = (lock, time.monotonic() + interval)
 
     def _pace_linkedin(self, url: str) -> None:
         """Share one request budget across employer feeds and retries."""
         host = urlsplit(url).hostname or ""
         if host != "linkedin.com" and not host.endswith(".linkedin.com"):
             return
-        with self._linkedin_lock:
-            delay = self._linkedin_next_request - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-            self._linkedin_next_request = time.monotonic() + 3.0
+        self._pace("linkedin.com", 3.0)
 
     def _open_request(self, request: Request):
         """Dayforce's anonymous search needs its normal CSRF token and session cookie."""
@@ -174,11 +180,12 @@ class HttpClient:
             return opener.open(request, timeout=self.timeout_seconds)
         return urlopen(request, timeout=self.timeout_seconds, context=self.ssl_context)
 
-    def url_exists(self, url: str) -> bool:
+    def url_exists(self, url: str, *, timeout: int | None = None) -> bool:
         """Reject confirmed dead links while treating transient verification failures as live."""
         request = Request(url, headers=DEFAULT_HEADERS, method="HEAD")
         try:
-            with urlopen(request, timeout=self.timeout_seconds, context=self.ssl_context) as response:
+            with urlopen(request, timeout=min(timeout or self.timeout_seconds, self.timeout_seconds),
+                         context=self.ssl_context) as response:
                 return response.status < 400
         except HTTPError as error:
             return error.code not in {404, 410}

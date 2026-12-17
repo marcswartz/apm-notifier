@@ -591,6 +591,41 @@ class ExtractJobsTests(unittest.TestCase):
         payload[3] = [11]  # A collection of strings isn't a readable job directory.
         self.assertFalse(response_has_job_signal(render(), "text/html"))
 
+    def test_shopify_rmx_directory_uses_jobs_component_and_existing_filters(self) -> None:
+        sources = load_sources(Path(__file__).resolve().parents[1] / "config/sources.json")
+        source = next(s for s in sources if s.id == "shopify")
+        roles = [
+            {"title": "Product Management", "locations": ["Remote - Americas"], "href": "/careers/pm_1"},
+            {"title": "Product Management", "locations": ["Remote - EMEA"], "href": "/careers/pm_2"},
+            {"title": "Senior Product Manager", "location": "Toronto, Canada", "href": "/careers/pm_3"},
+        ]
+        payload = {"h": {
+            "h88": {"exportName": "JobsBehavior", "props": {"roles": []}},
+            "h42": {"exportName": "JobsRoleBrowser", "props": {"roles": roles}},
+        }}
+        html = (
+            '<a href="/careers/other">Product Marketing Intern in Toronto</a>'
+            f'<script type="application/json" id="rmx-data">{json.dumps(payload)}</script>'
+        )
+        self.assertTrue(response_has_job_signal(html, "text/html"))
+        jobs = extract_jobs(html, "text/html", source, source.urls[0], self.filter)
+        self.assertEqual([(job.title, job.location, job.url) for job in jobs], [
+            ("Product Management", "Remote - Americas", "https://www.shopify.com/careers/pm_1")
+        ])
+
+    def test_shopify_rmx_directory_distinguishes_empty_from_unreadable(self) -> None:
+        def render(roles, component="JobsRoleBrowser"):
+            payload = {"h": {"h99": {"exportName": component, "props": {"roles": roles}}}}
+            return f"<script id='rmx-data' type='application/json'>{json.dumps(payload)}</script>"
+
+        self.assertTrue(response_has_job_signal(render([]), "text/html"))
+        for html in (
+            render([], "JobsBehavior"), render(None), render([{"title": "Missing URL"}]),
+            '<script id="rmx-data">{"h":</script>',
+        ):
+            with self.subTest(html=html):
+                self.assertFalse(response_has_job_signal(html, "text/html"))
+
     def test_extracts_linkedin_public_job_card_with_location(self) -> None:
         source = Source(
             id="linkedin",

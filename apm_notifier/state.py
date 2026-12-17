@@ -134,6 +134,14 @@ class StateStore:
                 known_roles[job.role_key] = job.fingerprint
                 known_roles[url_key] = job.fingerprint
 
+    def notified_postings(self) -> frozenset[tuple[str, str]]:
+        """Snapshot for ordering lookups only. Workers cannot use the SQLite connection."""
+        rows = self.connection.execute(
+            "SELECT company, url, requisition_id FROM jobs WHERE notified_at IS NOT NULL"
+        )
+        return frozenset(posting_key(company, url, key)
+                         for company, url, req in rows for key in ("", req))
+
     def pending_jobs(self) -> tuple[Job, ...]:
         rows = self.connection.execute(
             """

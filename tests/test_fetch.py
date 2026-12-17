@@ -9,6 +9,21 @@ from urllib.request import Request
 
 
 class BrowserRendererTests(unittest.TestCase):
+    def test_community_requests_are_short_and_share_primary_pacing(self):
+        client = HttpClient(25)
+        details = client.for_community_details()
+        self.assertEqual((details.timeout_seconds, details.attempts), (8, 1))
+        self.assertEqual((client.timeout_seconds, client.attempts), (25, 2))
+        self.assertEqual(HttpClient(4).for_community_details().timeout_seconds, 4)
+        with patch("apm_notifier.fetch.time.monotonic", side_effect=(100, 100, 101, 103)), \
+                patch("apm_notifier.fetch.time.sleep") as sleep:
+            client._pace_linkedin("https://www.linkedin.com/jobs")
+            details._pace_linkedin("https://linkedin.com/jobs")
+        sleep.assert_called_once_with(2.0)
+        with patch("apm_notifier.fetch.urlopen", side_effect=TimeoutError) as request:
+            self.assertTrue(details.url_exists("https://example.com/jobs/123", timeout=3))
+            self.assertEqual(request.call_args.kwargs["timeout"], 3)
+
     def test_board_pacing_includes_detail_pages_and_is_independent_by_host(self):
         client = HttpClient(5)
         with patch("apm_notifier.fetch.time.monotonic", side_effect=(100, 100, 100, 100, 100.5, 101.25)), \

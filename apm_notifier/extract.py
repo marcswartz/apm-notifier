@@ -460,7 +460,7 @@ def response_has_job_signal(text: str, content_type: str) -> bool:
         return True
     if "job-search-card" in lowered and "linkedin.com/jobs/view/" in lowered:
         return True
-    if "__reactroutercontext" in lowered and _shopify_postings(text) is not None:
+    if ("__reactroutercontext" in lowered or "rmx-data" in lowered) and _shopify_postings(text) is not None:
         return True
     if _google_result_rows(text) is not None:
         return True
@@ -1088,6 +1088,9 @@ def _jobs_from_ea_cards(
 SHOPIFY_ROUTER_CHUNK = re.compile(
     r'window\.__reactRouterContext\.streamController\.enqueue\(("(?:\\.|[^"\\])*")\);'
 )
+SHOPIFY_RMX_DATA = re.compile(
+    r"""<script\b[^>]*\sid\s*=\s*["']rmx-data["'][^>]*>(.*?)</script\s*>""", re.I | re.S
+)
 SHOPIFY_AMERICAS = re.compile(
     r"(?:remote\s*[-–—,:]?\s*)?(?:Americas|North America|NAMER)(?:\s*\(remote\))?", re.I
 )
@@ -1147,8 +1150,7 @@ def _hydrate_devalue(payload: Any) -> Any:
     return hydrate_index(0) if payload else None
 
 
-def _shopify_postings(text: str) -> list[tuple[str, str, str]] | None:
-    """Read the complete Shopify directory, including roles not drawn on the landing page."""
+def _shopify_router_rows(text: str) -> list[Any] | None:
     chunks: list[str] = []
     for match in SHOPIFY_ROUTER_CHUNK.finditer(text):
         try:
@@ -1170,7 +1172,36 @@ def _shopify_postings(text: str) -> list[tuple[str, str, str]] | None:
     if not isinstance(careers, dict):
         return None
     rows = careers.get("roles", careers.get("jobPostingsWithJobs"))
-    if not isinstance(rows, list):
+    return rows if isinstance(rows, list) else None
+
+
+def _shopify_rmx_rows(text: str) -> list[Any] | None:
+    """The alternate directory uses dynamic component IDs in a JSON script."""
+    match = SHOPIFY_RMX_DATA.search(text)
+    if not match:
+        return None
+    try:
+        payload = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    components = payload.get("h") if isinstance(payload, dict) else None
+    if not isinstance(components, dict):
+        return None
+    for component in components.values():
+        if not isinstance(component, dict) or component.get("exportName") != "JobsRoleBrowser":
+            continue
+        props = component.get("props")
+        if isinstance(props, dict) and isinstance(props.get("roles"), list):
+            return props["roles"]
+    return None
+
+
+def _shopify_postings(text: str) -> list[tuple[str, str, str]] | None:
+    """Read the complete Shopify directory, including roles not drawn on the landing page."""
+    rows = _shopify_router_rows(text)
+    if rows is None:
+        rows = _shopify_rmx_rows(text)
+    if rows is None:
         return None
 
     postings = []

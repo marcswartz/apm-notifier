@@ -192,6 +192,52 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(result.succeeded)
         self.assertEqual(result.jobs, (example,))
 
+    def test_deferred_details_resume_first_and_must_still_qualify(self):
+        source = SOURCES["summer-2027-community-backcheck"]
+        jobs = [Job(source.id, "Example", "Product Intern", f"https://example.org/{i}",
+                    requirements=OPEN) for i in range(3)]
+        with TemporaryDirectory() as directory:
+            client = Mock(timeout_seconds=5, cache_dir=directory)
+            client.url_exists.return_value = True
+            monitor = Monitor((source,), client, ROLES, None, None, 1, True)
+            with patch.object(monitor, "_source_jobs", return_value=jobs), \
+                    patch("apm_notifier.monitor.time.monotonic", side_effect=[0, 1, 181, 182]):
+                result = monitor._check_source(source)
+            self.assertFalse(result.succeeded)
+            self.assertEqual(result.jobs, (jobs[0],))
+            self.assertIn("2 community detail checks deferred", result.errors[0])
+            client.url_exists.reset_mock()
+            monitor = Monitor((source,), client, ROLES, None, None, 1, True)
+            updated = [jobs[0], jobs[2], replace(jobs[1], requirements="MBA required.")]
+            with patch.object(monitor, "_source_jobs", return_value=updated):
+                result = monitor._check_source(source)
+            self.assertTrue(result.succeeded)
+            self.assertEqual({j.url for j in result.jobs}, {jobs[0].url, jobs[2].url})
+            self.assertEqual([call.args[0] for call in client.url_exists.call_args_list],
+                             [jobs[i].url for i in (1, 2, 0)])
+            self.assertFalse(list(Path(directory).glob("deferred-*.json")))
+
+    def test_pending_and_unseen_community_roles_precede_already_notified(self):
+        source = SOURCES["newgrad-community-backcheck"]
+        jobs = [Job(source.id, "Example", "Marketing Graduate", f"https://example.org/{i}",
+                    requirements=OPEN) for i in range(3)]
+        client = Mock(timeout_seconds=5)
+        client.url_exists.return_value = True
+        notifier = Mock(configured_channels=("fake",))
+        notifier.send_job.return_value = NotificationOutcome(True)
+        with TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / "test.db")
+            self.addCleanup(store.close)
+            original = replace(jobs[0], title="New Grad Marketing", source_id="example")
+            store.record_jobs((original, jobs[1]))
+            store.mark_notified(original)
+            monitor = Monitor((source,), client, ROLES, store, notifier, 1, True)
+            with patch.object(monitor, "_source_jobs", return_value=jobs):
+                summary = monitor.run_once()
+            self.assertEqual([call.args[0] for call in client.url_exists.call_args_list],
+                             [jobs[i].url for i in (1, 2, 0)])
+            self.assertEqual((summary.matches, summary.alerts_delivered, summary.alerts_pending), (3, 2, 0))
+
     def test_failed_summer_batch_retries_then_deduplicates(self):
         source = SOURCES["summer-2027-community-backcheck"]
         jobs = tuple(Job(source.id, "A", "Product Intern", f"https://example.org/{i}") for i in range(3))
