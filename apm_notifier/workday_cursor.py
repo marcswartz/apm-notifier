@@ -8,7 +8,33 @@ import logging
 import re
 
 from .fetch import FetchError, HttpClient
-from .models import FetchResult, Source
+from .models import FetchResult, Job, Source
+
+
+class VisaRejections:
+    """Avoid repeatedly fetching the same ineligible ad from Visa's rate-limited board."""
+
+    def __init__(self, directory: Path, year: int) -> None:
+        self.path = directory / f"visa-ineligible-{year}.json"
+        self.now = datetime.now(timezone.utc).timestamp()
+        self.entries: dict[str, float] = {}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                self.entries = {key: stamp for key, stamp in data.items()
+                                if type(stamp) in (float, int) and self.now - 1800 < stamp <= self.now}
+        except (OSError, ValueError):
+            pass
+
+    @staticmethod
+    def key(job: Job) -> str:
+        return json.dumps([job.url, job.title, job.location, job.requisition_id])
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(json.dumps(self.entries), encoding="utf-8")
+        temp.replace(self.path)
 
 
 def _requisition(row: dict) -> str:
@@ -27,9 +53,10 @@ def _complete(row: dict) -> bool:
 class WorkdayCursor:
     """Read the newest pages through the previous first page, then rotate older pages."""
 
-    def __init__(self, path: Path | None, query: str) -> None:
+    def __init__(self, path: Path | None, query: str, *, rotation_pages: int = 3) -> None:
         self.path = path
         self.query = query
+        self.rotation_pages = rotation_pages
         self.first: list[str] = []
         self.previous: set[str] = set()
         self.initial = True
@@ -181,7 +208,7 @@ class WorkdayCursor:
             resume = self.cursor - len(rows) if self.initial else self.cursor
             return max(end, resume) if resume < total else end
         self.rotated += 1
-        if not self.initial and self.rotated >= 3:
+        if not self.initial and self.rotated >= self.rotation_pages:
             self.next = end
             return None
         return end

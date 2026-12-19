@@ -98,6 +98,21 @@ class DescriptionTests(TestCase):
         with self.assertRaises(PostingClosed):
             read_description(client_for(FetchError("429"), page(end_date="2001-02-03")), backcheck(), "")
 
+    def test_rubrik_uses_exact_greenhouse_ad_and_matching_fallback_only(self):
+        url = "https://www.rubrik.com/company/careers/departments/job.8394140?gh_jid=8394140&utm_source=Simplify"
+        client = client_for({"id": 8394140, "content": TEXT})
+        self.assertIn("Bachelor's", read_description(client, backcheck(url), ""))
+        client.fetch.assert_called_once_with("https://boards-api.greenhouse.io/v1/boards/rubrik/jobs/8394140")
+        client = client_for(FetchError("403"), page(tracked_obj="greenhouse:rubrik/jobs/8394140"))
+        self.assertIn("Bachelor's", read_description(client, backcheck(url), ""))
+        client = client_for({"id": 123, "content": TEXT}, page(tracked_obj="greenhouse:rubrik/jobs/123"))
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            read_description(client, backcheck(url), "")
+        client = client_for()
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            read_description(client, backcheck(url.replace("gh_jid=8394140", "gh_jid=123")), "")
+        client.fetch.assert_not_called()
+
     def test_closed_ad_never_uses_mirror(self):
         error = FetchError("job missing")
         error.__cause__ = HTTPError("", 404, "Not Found", {}, BytesIO())

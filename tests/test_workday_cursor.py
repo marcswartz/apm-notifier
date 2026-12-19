@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,8 +17,8 @@ class WorkdayCursorTests(unittest.TestCase):
         self.addCleanup(cache.cleanup)
         self.path = Path(cache.name) / "visa.json"
 
-    def scan(self, ids, query="visa", success=True):
-        cursor = WorkdayCursor(self.path, query)
+    def scan(self, ids, query="visa", success=True, rotation_pages=3):
+        cursor = WorkdayCursor(self.path, query, rotation_pages=rotation_pages)
         offsets = []
         offset = 0
         while offset is not None:
@@ -36,6 +36,14 @@ class WorkdayCursorTests(unittest.TestCase):
         self.assertEqual(self.scan(ids), [0, 2, 10, 12, 14])
         self.assertEqual(self.scan(ids), [0, 2, 16])
         self.assertEqual(self.scan(ids), [0, 2, 4, 6, 8])
+
+    def test_smaller_rotation_preserves_newest_overlap_and_visits_each_older_page(self):
+        ids = list(range(10))
+        self.assertEqual(self.scan(ids, rotation_pages=1), [0, 2, 4, 6, 8])
+        for older in (4, 6, 8, 4):
+            self.assertEqual(self.scan(ids, rotation_pages=1), [0, 2, older])
+        burst = list(range(-6, 10))
+        self.assertEqual(self.scan(burst, rotation_pages=1), [0, 2, 4, 6, 8])
 
     def test_burst_of_new_roles_and_failed_detail_retry(self):
         self.scan(list(range(12)))
@@ -97,6 +105,32 @@ class WorkdayRecoveryTests(unittest.TestCase):
         payload = {"total": len(rows) if total is None else total, "jobPostings": rows}
         url = self.source.urls[0]
         return FetchResult(url, url, "application/json", json.dumps(payload))
+
+    def test_only_confirmed_ineligible_visa_details_are_reused_briefly(self):
+        rows = [self.row("REF1W", ""), self.row("REF2W", "")]
+        self.client.fetch.side_effect = lambda *a, **kw: self.page(rows)
+        with patch("apm_notifier.monitor.eligibility.read_description",
+                   side_effect=["MBA required.", FetchError("429")]) as detail:
+            result = self.monitor._check_source(self.source)
+            self.assertFalse(result.succeeded)
+            self.assertEqual(detail.call_count, 2)
+        with patch("apm_notifier.monitor.eligibility.read_description",
+                   return_value="Bachelor's degree welcome.") as detail:
+            for _ in range(2):
+                result = self.monitor._check_source(self.source)
+                self.assertTrue(result.succeeded, result.errors)
+                self.assertEqual(len(result.jobs), 1)
+                self.assertTrue(result.jobs[0].url.endswith("REF2W"))
+            self.assertEqual(detail.call_count, 2)
+            rows[0]["locationsText"] = "Montreal, Canada"
+            self.assertEqual(len(self.monitor._check_source(self.source).jobs), 2)
+            rows[0]["locationsText"] = "Toronto, Canada"
+            path = self.path / "visa-ineligible-2027.json"
+            entries = json.loads(path.read_text())
+            self.assertEqual(len(entries), 1)
+            path.write_text(json.dumps({key: value - 1801 for key, value in entries.items()}))
+            self.assertEqual(len(self.monitor._check_source(self.source).jobs), 2)
+            self.assertEqual(detail.call_count, 6)
 
     def test_exact_id_uses_same_region_and_full_eligibility_checks(self):
         self.client.fetch.side_effect = [

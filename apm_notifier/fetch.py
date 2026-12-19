@@ -111,6 +111,8 @@ class HttpClient:
                     break
                 retry_after = error.headers.get("Retry-After", "")
                 delay = int(retry_after) if retry_after.isdigit() else 1.5 * (attempt + 1)
+                if error.code == 429 and urlsplit(url).hostname == "visa.wd5.myworkdayjobs.com":
+                    delay = max(delay, 8)
                 if delay > 10:
                     break  # Defer to the next scheduled check instead of retrying early.
                 time.sleep(delay + random.random() / 4)
@@ -140,7 +142,7 @@ class HttpClient:
         host = urlsplit(url).hostname
         if host not in self._board_pacing or host == "linkedin.com":
             return
-        self._pace(host, 1.25)
+        self._pace(host, 4.0 if host == "visa.wd5.myworkdayjobs.com" else 1.25)
 
     def _pace(self, host: str, interval: float) -> None:
         lock, _ = self._board_pacing[host]

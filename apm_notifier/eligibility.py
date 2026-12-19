@@ -138,6 +138,8 @@ def _employer_description(client, job: Job, search_url: str) -> str:
         match = re.fullmatch(r"/([\w-]+)/jobs/(\d+)", path)
         if match:
             return _greenhouse_detail(client, match[1], match[2])
+    if host in {"www.rubrik.com", "rubrik.com"}:
+        return _greenhouse_detail(client, "rubrik", _rubrik_id(job.url))
     if host == "stripe.com" and (job_id := parse_qs(parts.query).get("gh_jid")) and job_id[0].isdigit():
         return _greenhouse_detail(client, "stripe", job_id[0])
     if host == "apply.workable.com":
@@ -180,6 +182,14 @@ def _employer_description(client, job: Job, search_url: str) -> str:
     return _job_text(response.text, job.url)
 
 
+def _rubrik_id(url: str) -> str:
+    parts = urlsplit(url)
+    posting = re.fullmatch(r"/company/careers/departments/job\.(\d+)/?", parts.path)
+    if not posting or parse_qs(parts.query).get("gh_jid", [posting[1]]) != [posting[1]]:
+        raise ValueError("Rubrik posting ID unavailable or mismatched")
+    return posting[1]
+
+
 def _greenhouse_detail(client, board: str, ad: str) -> str:
     url = f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{ad}"
     data = json.loads(client.fetch(url).text)
@@ -202,6 +212,8 @@ def _community_key(url: str) -> str:
         return f"oraclecloud:{tenant}/{slug}"
     if host in ("boards.greenhouse.io", "job-boards.greenhouse.io"):
         return f"greenhouse:{path}"
+    if host in {"www.rubrik.com", "rubrik.com"}:
+        return f"greenhouse:rubrik/jobs/{_rubrik_id(url)}"
     if host in ("triafed.com", "lucidmotors.com", "stripe.com") and "gh_jid" in query:
         board = "triafederal" if host == "triafed.com" else tenant
         return f"greenhouse:{board}/jobs/{query['gh_jid'][0]}"

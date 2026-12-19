@@ -128,7 +128,7 @@ def _lever(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator[Jo
         raise ValueError("Lever scan incomplete: " + "; ".join(errors))
 
 
-def _rippling_post(client: HttpClient, url: str, ad: str) -> dict:
+def _rippling_html_post(client: HttpClient, url: str, ad: str) -> dict:
     parser = CareerHTMLParser()
     parser.feed(client.fetch(url).text)
     for script in parser.json_scripts:
@@ -139,6 +139,23 @@ def _rippling_post(client: HttpClient, url: str, ad: str) -> dict:
         if isinstance(post, dict) and post.get("uuid") == ad and post.get("companyName") == "Rippling":
             return post
     raise ValueError("missing matching Rippling job detail")
+
+
+def _rippling_post(client: HttpClient, board: str, url: str, ad: str) -> dict:
+    # The public directory's JSON detail remains available when the
+    # application website declines automated requests. Keep the HTML backup.
+    try:
+        post = json.loads(client.fetch(f"{board}/{ad}").text)
+        if (not isinstance(post, dict) or post.get("uuid") != ad or post.get("url") != url
+                or post.get("companyName") != "Rippling" or not isinstance(post.get("board"), dict)
+                or post["board"].get("slug") != "rippling"):
+            raise ValueError("mismatched Rippling board detail")
+        return post
+    except (FetchError, ValueError) as error:
+        try:
+            return _rippling_html_post(client, url, ad)
+        except (FetchError, ValueError) as backup:
+            raise ValueError(f"{error}; application page: {backup}") from backup
 
 
 def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator[Job]:
@@ -152,7 +169,8 @@ def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator
         ad = row.get("uuid")
         title = normalize_space(row.get("name"))
         url = row.get("url")
-        if not ad or not title or url != f"https://ats.rippling.com/rippling/jobs/{ad}":
+        if (not isinstance(ad, str) or not re.fullmatch(r"[\w-]+", ad)
+                or not title or url != f"https://ats.rippling.com/rippling/jobs/{ad}"):
             errors.append(f"{ad} invalid listing")
             continue
         if not _matches_title(roles, title, source):
@@ -165,7 +183,7 @@ def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator
             postings.setdefault((ad, title, url), {})[place] = None
     for (ad, title, url), locations in postings.items():
         try:
-            post = _rippling_post(client, url, ad)
+            post = _rippling_post(client, source.urls[0], url, ad)
             if post.get("unlistedFromSearch"):
                 continue
             title = normalize_space(post.get("name"))

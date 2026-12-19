@@ -31,7 +31,7 @@ class BrowserRendererTests(unittest.TestCase):
             client._pace_board("https://visa.wd5.myworkdayjobs.com/jobs")
             client._pace_board("https://nvidia.wd5.myworkdayjobs.com/jobs")
             client._pace_board("https://visa.wd5.myworkdayjobs.com/job/123")
-        sleep.assert_called_once_with(0.75)
+        sleep.assert_called_once_with(3.5)
 
     def test_long_retry_after_defers_to_next_scan(self):
         client = HttpClient(5)

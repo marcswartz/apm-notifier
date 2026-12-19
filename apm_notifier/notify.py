@@ -106,18 +106,23 @@ class NotificationManager:
     def send_health(self, result: SourceResult) -> NotificationOutcome:
         detail = _health_error_summary(result.errors)
         duration = "15 minutes" if result.source.priority else "6 hours"
+        failed_details = sum("degree check failed" in error for error in result.errors)
+        progress = ""
+        if failed_details:
+            noun = "posting" if failed_details == 1 else "postings"
+            progress = f"The last scan couldn't verify qualifications for {failed_details} {noun}. "
+        if result.jobs:
+            noun = "match" if len(result.jobs) == 1 else "matches"
+            progress += f"It still found {len(result.jobs)} {noun} on this feed. "
+        status = (f"Coverage has been incomplete for at least {duration}.\n"
+                  f"{progress}The bot is still checking other sources and will retry automatically.")
         telegram_text = (
-            "⚠️ <b>APM Notifier coverage degraded</b>\n\n"
-            f"<b>{escape(result.source.name)}</b> could not be fully checked for at least {duration}.\n"
-            "Retries are continuing automatically. Check the career page for new roles while coverage recovers.\n\n"
-            f"Latest error: {escape(detail)}\n\n"
+            f"⚠️ <b>{escape(result.source.name)} coverage warning</b>\n\n"
+            f"{escape(status)}\n\n"
+            f"{escape(detail)}\n\n"
             f'<a href="{escape(result.source.career_url, quote=True)}">Open career page</a>'
         )
-        plain_text = (
-            f"{result.source.name} could not be fully checked for at least {duration}.\n"
-            "Retries continue automatically. Check the career page while coverage recovers.\n"
-            f"Latest error: {detail}"
-        )
+        plain_text = f"{result.source.name} coverage warning\n{status}\n{detail}"
         return self._send_all(
             telegram_text,
             plain_text,

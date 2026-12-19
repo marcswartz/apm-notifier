@@ -3,7 +3,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from apm_notifier.models import Job
+from apm_notifier.models import Job, Source, SourceResult
 from apm_notifier.notify import NotificationManager, _health_error_summary
 
 
@@ -27,6 +27,21 @@ class TelegramMessageTests(unittest.TestCase):
 
 
 class HealthErrorSummaryTests(unittest.TestCase):
+    def test_partial_detail_warning_explains_what_was_still_checked(self):
+        notifier = NotificationManager("test", "test", "", "", 5)
+        source = Source("summer", "Summer & Fall", ("https://example.com",), "https://example.com")
+        jobs = (Job("summer", "Company", "Growth Intern", "https://example.com/1"),)
+        errors = ("https://example.com/2: degree check failed: HTTP Error 403: Forbidden",)
+        with patch.object(notifier, "_send_all") as send:
+            notifier.send_health(SourceResult(source, jobs, 1, errors))
+        for text in send.call_args.args[:2]:
+            self.assertIn("Summer & Fall", unescape(text))
+            self.assertIn("6 hours", text)
+            self.assertIn("verify qualifications for 1 posting.", text)
+            self.assertIn("1 match on this feed.", text)
+            self.assertIn("retry automatically", text)
+            self.assertNotIn("example.com/2", text)
+
     def test_explains_workday_error_without_a_reason_phrase(self) -> None:
         self.assertEqual(
             _health_error_summary(("https://example.com/jobs: HTTP Error 521: <none>",)),

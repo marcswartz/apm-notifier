@@ -41,10 +41,15 @@ def rippling(ad, place):
             "workLocation": {"label": place}, "url": ATS + ad}
 
 
+def json_detail(ad, **overrides):
+    return {"uuid": ad, "name": "Marketing Coordinator", "companyName": "Rippling",
+            "board": {"slug": "rippling"}, "url": ATS + ad,
+            "description": {"role": "<h2>Qualifications</h2><p>BA required.</p>"},
+            "activeJobApplication": {"question": "Do you have an MBA?"}, **overrides}
+
+
 def detail(ad, **overrides):
-    job = {"uuid": ad, "name": "Marketing Coordinator", "companyName": "Rippling",
-           "description": {"role": "<h2>Qualifications</h2><p>BA required.</p>"},
-           "activeJobApplication": {"question": "Do you have an MBA?"}, **overrides}
+    job = json_detail(ad, **overrides)
     data = {"props": {"pageProps": {"apiData": {"jobPost": job}}}}
     return '<script type="application/json">' + json.dumps(data) + '</script>'
 
@@ -92,19 +97,40 @@ class EmployerBoardTests(TestCase):
         source = board("rippling", RIPPLING)
         rows = [rippling("1", "Sydney, Australia"), rippling("2", "Toronto, Canada"),
                 rippling("2", "London, UK"), rippling("2", "London, UK"), rippling("3", "VA")]
-        client = client_for(rows, detail("2"), detail("3"))
+        client = client_for(rows, json_detail("2"), json_detail("3"))
         jobs = list(search_jobs(client, source, ROLES))
         self.assertEqual([job.requisition_id for job in jobs], ["2", "3"])
         self.assertEqual(jobs[0].location, "Toronto, Canada; London, UK")
         self.assertEqual(jobs[1].location, "VA, US")
         self.assertEqual(jobs[0].requirements, "Qualifications\n\nBA required.")
-        self.assertEqual([call.args[0] for call in client.fetch.call_args_list], [RIPPLING, ATS + "2", ATS + "3"])
+        self.assertEqual(jobs[0].url, ATS + "2")
+        self.assertEqual([call.args[0] for call in client.fetch.call_args_list],
+                         [RIPPLING, RIPPLING + "/2", RIPPLING + "/3"])
+
+    def test_rippling_recovers_with_matching_html_if_api_is_unavailable_or_mismatched(self):
+        source = board("rippling", RIPPLING)
+        rows = [rippling("1", "Toronto, Canada")]
+        for broken in (FetchError("Unavailable"), "<html></html>", json_detail("3"),
+                       json_detail("1", board={"slug": "other"}), json_detail("1", companyName="Other"),
+                       json_detail("1", url=ATS + "3")):
+            client = client_for(rows, broken, detail("1"))
+            self.assertEqual(len(list(search_jobs(client, source, ROLES))), 1)
+            client.fetch.assert_called_with(ATS + "1")
+
+    def test_rippling_skips_unlisted_and_rejects_missing_qualifications(self):
+        source = board("rippling", RIPPLING)
+        rows = [rippling("1", "Toronto, Canada")]
+        client = client_for(rows, json_detail("1", unlistedFromSearch=True))
+        self.assertEqual(list(search_jobs(client, source, ROLES)), [])
+        client = client_for(rows, json_detail("1", description={"company": "About Rippling"}))
+        with self.assertRaisesRegex(ValueError, "missing role description"):
+            list(search_jobs(client, source, ROLES))
 
     def test_bad_rippling_details_do_not_hide_other_matches(self):
         source = board("rippling", RIPPLING)
         listing = [rippling("1", "Toronto, Canada"), rippling("2", "San Francisco, CA")]
         for broken in (FetchError("Unavailable"), detail("3"), detail("1", description={}), "<html></html>"):
-            jobs = search_jobs(client_for(listing, broken, detail("2")), source, ROLES)
+            jobs = search_jobs(client_for(listing, FetchError("Unavailable"), broken, json_detail("2")), source, ROLES)
             self.assertEqual(next(jobs).requisition_id, "2")
             with self.assertRaisesRegex(ValueError, "Rippling scan incomplete"):
                 next(jobs)

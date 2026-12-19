@@ -19,7 +19,7 @@ from .models import FetchResult, Job, Source, SourceResult, canonical_url, posti
 from .notify import NotificationManager
 from .state import StateStore
 from . import tiktok
-from .workday_cursor import WorkdayCursor
+from .workday_cursor import VisaRejections, WorkdayCursor
 
 
 LOGGER = logging.getLogger("apm_notifier")
@@ -275,12 +275,18 @@ class Monitor:
                 LOGGER.warning("%s directory unavailable, checking Workday: %s", source.name, error)
         directory = getattr(self.client, "cache_dir", None)
         cursor = None
+        rejected = None
         if (source.paginate and len(source.request_bodies) == 1
                 and (urlsplit(source.urls[0]).hostname or "").endswith(".myworkdayjobs.com")):
             path = None
             if source.id in {"visa", "salesforce", "nvidia"} and isinstance(directory, (str, Path)):
                 path = Path(directory) / f"workday-{source.id}.json"
-            cursor = WorkdayCursor(path, source.urls[0] + source.request_bodies[0])
+                if source.id == "visa" and source.require_early_career:
+                    rejected = VisaRejections(Path(directory), self.role_filter.target_year)
+            # Keep the complete newest-page overlap, but spread Visa's older
+            # 20-row pages over more scans to stay within its request budget.
+            cursor = WorkdayCursor(path, source.urls[0] + source.request_bodies[0],
+                                   rotation_pages=1 if source.backup_board == "visa-linkedin" else 3)
         for index, url in enumerate(source.urls):
             try:
                 if source.require_early_career and source.id.endswith("community-backcheck"):
@@ -297,7 +303,9 @@ class Monitor:
                     ):
                         if job.fingerprint not in education_checks:
                             try:
-                                education_checks[job.fingerprint] = self._verified_job(source, job, url)
+                                education_checks[job.fingerprint] = self._verified_job(
+                                    source, job, url, rejected=rejected,
+                                )
                             except Exception as error:
                                 # An unavailable detail page shouldn't hide later jobs on the board.
                                 errors.append(f"{job.url}: degree check failed: {error}")
@@ -315,6 +323,10 @@ class Monitor:
                 fetched += 1
             except Exception as error:
                 errors.append(str(error))
+        if rejected:
+            # Keep independently verified rejections even if a different page
+            # failed. Never move the directory cursor past an unreadable job.
+            rejected.save()
         if cursor:
             if not errors and fetched == len(source.urls):
                 cursor.save()
@@ -410,10 +422,13 @@ class Monitor:
         elif path:
             path.unlink(missing_ok=True)
 
-    def _verified_job(self, source: Source, job: Job, search_url: str, client: HttpClient | None = None) -> Job | None:
+    def _verified_job(self, source: Source, job: Job, search_url: str, client: HttpClient | None = None,
+                      *, rejected: VisaRejections | None = None) -> Job | None:
         if not source.require_early_career:
             return job if self._bachelors_eligible(job, search_url) else None
         if not self.role_filter.allows_bachelors("", job.title):
+            return None
+        if rejected and not job.requirements and rejected.key(job) in rejected.entries:
             return None
         try:
             if source.id in {"meta", "microsoft"} and source.render:
@@ -423,6 +438,8 @@ class Monitor:
         except eligibility.PostingClosed:
             return None
         if not eligibility.eligible(self.role_filter, job.title, detail):
+            if rejected and not job.requirements:
+                rejected.entries[rejected.key(job)] = rejected.now
             return None
         if INTERNSHIP.search(job.title) and eligibility.requires_later_enrolment(
             eligibility.plain(detail), self.role_filter.target_year
