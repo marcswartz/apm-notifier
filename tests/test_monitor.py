@@ -5,6 +5,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from apm_notifier.fetch import HttpClient
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Job, Source, SourceResult
 from apm_notifier.monitor import Monitor
@@ -63,6 +64,51 @@ class GraduateClient:
 
 
 class MonitorTests(unittest.TestCase):
+    def test_empty_browser_shell_gets_one_fresh_render_and_stays_flagged_if_unreadable(self):
+        url = "https://example.com/search"
+        source = Source("meta", "Meta", (url,), url, render=True)
+        monitor = Monitor((source,), FakeClient(), RoleFilter(2027, (2026,)), None, None, 1, False)
+        blank = FetchResult(url, url, "text/html", "<main>Loading</main>")
+        for retry, ok in ((blank, False), (FakeClient().fetch(url), True)):
+            with patch.object(monitor.browser, "fetch", side_effect=[blank, retry]) as fetch:
+                result = monitor._check_source(source)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(result.succeeded, ok)
+            self.assertEqual(len(result.jobs), int(ok))
+
+    def test_soft_deadline_keeps_verified_alerts_and_resets_next_scan(self):
+        source = Source("company", "Company", ("https://example.org/a", "https://example.org/b"),
+                        "https://example.org")
+        job = Job(source.id, source.name, "Product Manager Intern", "https://example.org/job/1")
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / "state.sqlite3")
+            self.addCleanup(store.close)
+            client = HttpClient(25)
+            notifier = FakeNotifier()
+            monitor = Monitor((source,), client, RoleFilter(2027, (2026,)), store, notifier, 1, True,
+                              scan_budget_seconds=260)
+
+            def check(source, index, url, cursor):
+                if index == 0:
+                    yield job
+                elif client.deadline == 360:
+                    # Simulate a later page starting after the scan deadline.
+                    with patch("apm_notifier.fetch.time.monotonic", return_value=361):
+                        client.fetch(url)
+
+            with patch.object(monitor, "_source_jobs", side_effect=check), \
+                    patch("apm_notifier.monitor.time.monotonic", return_value=100) as clock, \
+                    patch("apm_notifier.fetch.urlopen") as network, self.assertLogs("apm_notifier"):
+                partial = monitor.run_once()
+                self.assertEqual((partial.sources_failed, partial.alerts_delivered), (1, 1))
+                self.assertEqual(monitor.browser.deadline, 360)
+                clock.return_value = 400
+                complete = monitor.run_once()
+                self.assertEqual((complete.sources_ok, complete.alerts_delivered), (1, 0))
+                self.assertEqual(client.deadline, 660)
+                self.assertEqual(monitor.browser.deadline, 660)
+                network.assert_not_called()
+
     def test_greenhouse_uses_job_descriptions_and_keeps_scanning_after_a_failed_detail(self) -> None:
         board = "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
         source = Source("cloudflare", "Cloudflare", (board,), "https://www.cloudflare.com/careers/",
@@ -165,7 +211,14 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(scan("2026-11-14T00:15:00+00:00"), [])
             failing.add(second.id)
             self.assertEqual(scan("2026-11-14T01:00:00+00:00"), [])
-            self.assertEqual(scan("2026-11-14T07:00:00+00:00"), ["https://jobs.example.com"])
+            self.assertEqual(scan("2026-11-14T07:00:00+00:00"), [])
+            self.assertEqual(scan("2026-11-21T00:04:59+00:00"), [])
+            self.assertEqual(scan("2026-11-21T00:05:00+00:00"), ["https://jobs.example.com"])
+            failing.clear()
+            self.assertEqual(scan("2026-11-21T00:10:00+00:00"), [])
+            failing.add(first.id)
+            self.assertEqual(scan("2026-11-22T00:00:00+00:00"), [])
+            self.assertEqual(scan("2026-11-22T06:00:00+00:00"), [])
 
     def test_priority_alert_and_health_are_recorded_before_slow_source_finishes(self) -> None:
         slow_started = threading.Event()

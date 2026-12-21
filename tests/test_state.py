@@ -183,6 +183,11 @@ class StateStoreTests(unittest.TestCase):
                     self.assertFalse(store.record_source_result(success))
                 with patch("apm_notifier.state.utc_now", return_value="2026-08-16T08:00:00+00:00"):
                     self.assertFalse(store.record_source_result(failure))
+                    self.assertEqual(store.status_rows()[0]["consecutive_failures"], 1)
+                with patch("apm_notifier.state.utc_now", return_value="2026-08-16T14:00:00+00:00"):
+                    self.assertFalse(store.record_source_result(failure))
+                with patch("apm_notifier.state.utc_now", return_value="2026-08-22T06:00:00+00:00"):
+                    self.assertTrue(store.record_source_result(failure))
             finally:
                 store.close()
 

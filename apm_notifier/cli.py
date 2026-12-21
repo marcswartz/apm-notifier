@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from .config import PROJECT_ROOT, Settings, load_sources, save_env_values
+from .config import PROJECT_ROOT, Settings, env_int, load_sources, save_env_values
 from .fetch import HttpClient, trusted_ssl_context
 from .filtering import RoleFilter
 from .monitor import Monitor
@@ -127,6 +127,7 @@ def _monitor(settings: Settings, store: StateStore) -> Monitor:
         notifier=_notifier(settings),
         concurrency=settings.request_concurrency,
         alert_on_first_run=settings.alert_on_first_run,
+        scan_budget_seconds=env_int("SCAN_BUDGET_SECONDS", 0, 0),
     )
 
 

@@ -2,9 +2,10 @@ import json
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
+from apm_notifier.fetch import FetchError
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Source
-from apm_notifier.partner_boards import search_jobs
+from apm_notifier.partner_boards import GEO_IDS, search_jobs
 
 
 def card(id):
@@ -15,6 +16,29 @@ def card(id):
 
 
 class VisaBoardTests(unittest.TestCase):
+    def test_limited_us_page_and_uk_detail_still_check_canadian_postings(self):
+        class Client:
+            def fetch(self, url):
+                if "jobs-guest" in url:
+                    params = parse_qs(urlsplit(url).query)
+                    country = params["geoId"][0]
+                    if country == GEO_IDS["US"]:
+                        raise FetchError("429")
+                    body = card(1 if country == GEO_IDS["UK"] else 2)
+                elif url.endswith("-1"):
+                    raise FetchError("timed out")
+                else:
+                    job = {"@type": "JobPosting", "hiringOrganization": {"name": "Visa"},
+                           "description": "Bachelor's degree required."}
+                    body = '<script type="application/ld+json">' + json.dumps(job) + '</script>'
+                return FetchResult(url, url, "text/html", body)
+
+        source = Source("visa", "Visa", (), "", verify_all_education=True)
+        jobs = search_jobs(Client(), source, RoleFilter(2027, (2026,), ("US", "UK", "CA")))
+        self.assertTrue(next(jobs).url.endswith("-2"))
+        with self.assertRaisesRegex(ValueError, "US search: 429.*UK detail 1: timed out"):
+            next(jobs)
+
     def test_reads_next_page_filters_employer_and_preserves_visa_requisition(self):
         calls = []
 

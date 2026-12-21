@@ -107,6 +107,9 @@ jobs:
       - name: Check career pages and deliver new alerts
         id: scan
         timeout-minutes: 7
+        env:
+          # Reserve time for delivery and cache validation before GitHub stops the step.
+          SCAN_BUDGET_SECONDS: "260"
         if: ${{ !inputs.show_tiktok_history && !inputs.history_company }}
         run: python3 -m apm_notifier run --once
 

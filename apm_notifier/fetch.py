@@ -10,6 +10,7 @@ import os
 import shutil
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError, URLError
@@ -41,6 +42,10 @@ class FetchError(RuntimeError):
     pass
 
 
+class ScanBudgetExceeded(FetchError):
+    """Stop this lookup, keeping the source incomplete for the next scan."""
+
+
 def trusted_ssl_context() -> ssl.SSLContext:
     """Build a verified TLS context, including framework Pythons without a CA path."""
     defaults = ssl.get_default_verify_paths()
@@ -61,6 +66,7 @@ class HttpClient:
     def __init__(self, timeout_seconds: int, attempts: int = 2) -> None:
         self.timeout_seconds = timeout_seconds
         self.attempts = attempts
+        self.deadline: float | None = None
         self.ssl_context = trusted_ssl_context()
         self._board_pacing = {
             host: (threading.Lock(), 0.0)
@@ -75,6 +81,20 @@ class HttpClient:
         client.attempts = 1
         return client
 
+    def _timeout(self, limit: int | None = None) -> float:
+        timeout = min(self.timeout_seconds, limit or self.timeout_seconds)
+        if self.deadline is None:
+            return timeout
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise ScanBudgetExceeded("scan budget exhausted, will retry next scan")
+        return min(timeout, remaining)
+
+    def _wait(self, delay: float) -> None:
+        if self.deadline is not None and time.monotonic() + delay >= self.deadline:
+            raise ScanBudgetExceeded("not enough scan time for backoff, will retry next scan")
+        time.sleep(delay)
+
     def fetch(
         self,
         url: str,
@@ -87,6 +107,7 @@ class HttpClient:
         encoded_body = body.encode("utf-8") if body else None
         last_error: Exception | None = None
         for attempt in range(self.attempts):
+            self._timeout()
             try:
                 self._pace_linkedin(url)
                 self._pace_board(url)
@@ -103,19 +124,28 @@ class HttpClient:
                         content_type=content_type,
                         text=text,
                     )
+            except ScanBudgetExceeded:
+                raise
             except HTTPError as error:
                 last_error = error
                 if error.code not in {408, 425, 429, 500, 502, 503, 504}:
                     break
-                if attempt + 1 == self.attempts:
-                    break
                 retry_after = error.headers.get("Retry-After", "")
                 delay = int(retry_after) if retry_after.isdigit() else 1.5 * (attempt + 1)
-                if error.code == 429 and urlsplit(url).hostname == "visa.wd5.myworkdayjobs.com":
-                    delay = max(delay, 8)
-                if delay > 10:
+                host = urlsplit(url).hostname
+                visa_limited = error.code == 429 and host == "visa.wd5.myworkdayjobs.com"
+                if visa_limited:
+                    # A throttled detail also affects the next directory page.
+                    # Share the cooldown with other users of this board.
+                    delay = max(delay, 30)
+                    lock, _ = self._board_pacing[host]
+                    with lock:
+                        until = max(self._board_pacing[host][1], time.monotonic() + delay)
+                        self._board_pacing[host] = (lock, until)
+                if attempt + 1 == self.attempts or delay > (30 if visa_limited else 10):
                     break  # Defer to the next scheduled check instead of retrying early.
-                time.sleep(delay + random.random() / 4)
+                if not visa_limited:
+                    self._wait(delay + random.random() / 4)
             except (
                 TimeoutError,
                 URLError,
@@ -133,7 +163,7 @@ class HttpClient:
                     except FetchError as curl_error:
                         last_error = curl_error
                 if attempt + 1 < self.attempts:
-                    time.sleep(1.5 * (attempt + 1) + random.random() / 4)
+                    self._wait(1.5 * (attempt + 1) + random.random() / 4)
         detail = str(last_error) if last_error else "unknown fetch error"
         raise FetchError(f"{url}: {detail}") from last_error
 
@@ -142,14 +172,17 @@ class HttpClient:
         host = urlsplit(url).hostname
         if host not in self._board_pacing or host == "linkedin.com":
             return
-        self._pace(host, 4.0 if host == "visa.wd5.myworkdayjobs.com" else 1.25)
+        self._pace(host, 8.0 if host == "visa.wd5.myworkdayjobs.com" else 1.25)
 
     def _pace(self, host: str, interval: float) -> None:
         lock, _ = self._board_pacing[host]
         with lock:
+            self._timeout()
             delay = self._board_pacing[host][1] - time.monotonic()
+            if delay > 30:
+                raise FetchError(f"{host}: long Retry-After, deferring to a later scan")
             if delay > 0:
-                time.sleep(delay)
+                self._wait(delay)
             self._board_pacing[host] = (lock, time.monotonic() + interval)
 
     def _pace_linkedin(self, url: str) -> None:
@@ -173,20 +206,20 @@ class HttpClient:
             )
             with opener.open(
                 Request("https://jobs.dayforcehcm.com/api/auth/csrf", headers=DEFAULT_HEADERS),
-                timeout=self.timeout_seconds,
+                timeout=self._timeout(),
             ) as response:
                 token = json.load(response).get("csrfToken")
             if not isinstance(token, str) or not token:
                 raise FetchError("Dayforce did not provide an anonymous search token")
             request.add_header("X-CSRF-TOKEN", token)
-            return opener.open(request, timeout=self.timeout_seconds)
-        return urlopen(request, timeout=self.timeout_seconds, context=self.ssl_context)
+            return opener.open(request, timeout=self._timeout())
+        return urlopen(request, timeout=self._timeout(), context=self.ssl_context)
 
     def url_exists(self, url: str, *, timeout: int | None = None) -> bool:
         """Reject confirmed dead links while treating transient verification failures as live."""
         request = Request(url, headers=DEFAULT_HEADERS, method="HEAD")
         try:
-            with urlopen(request, timeout=min(timeout or self.timeout_seconds, self.timeout_seconds),
+            with urlopen(request, timeout=self._timeout(timeout),
                          context=self.ssl_context) as response:
                 return response.status < 400
         except HTTPError as error:
@@ -203,6 +236,7 @@ class HttpClient:
     ) -> FetchResult:
         """Use curl's native trust store when a framework Python lacks an intermediate CA."""
         marker = "\n__APM_NOTIFIER_CURL_METADATA__"
+        timeout = self._timeout()
         command = [
             shutil.which("curl") or "curl",
             "--fail",
@@ -211,7 +245,7 @@ class HttpClient:
             "--silent",
             "--show-error",
             "--max-time",
-            str(self.timeout_seconds),
+            str(timeout),
         ]
         for key, value in headers.items():
             command.extend(("--header", f"{key}: {value}"))
@@ -225,7 +259,7 @@ class HttpClient:
                 command,
                 capture_output=True,
                 text=True,
-                timeout=self.timeout_seconds + 5,
+                timeout=timeout + 5,
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
@@ -268,7 +302,17 @@ class BrowserRenderer:
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         )
         self.executable = next((item for item in candidates if item and Path(item).is_file()), "")
-        self._render_lock = threading.Lock()
+        # A stalled search must not block all other Chromium-backed employers.
+        self._render_slots = threading.BoundedSemaphore(2)
+        self.deadline: float | None = None
+
+    def _remaining(self, url: str) -> float | None:
+        if self.deadline is None:
+            return None
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise FetchError(f"{url}: browser scan budget exhausted")
+        return remaining
 
     def fetch(self, url: str) -> FetchResult:
         if not self.executable:
@@ -286,32 +330,40 @@ class BrowserRenderer:
             "--dump-dom",
             url,
         ]
-        last_error: Exception | None = None
-        with self._render_lock:
-            for attempt in range(2):
-                try:
+        for attempt in range(2):
+            if attempt:
+                delay = 1 + random.random() / 4
+                remaining = self._remaining(url)
+                if remaining is not None and remaining <= delay:
+                    raise FetchError(f"{url}: browser scan budget too short for retry")
+                time.sleep(delay)
+            if not self._render_slots.acquire(timeout=self._remaining(url)):
+                raise FetchError(f"{url}: browser scan budget exhausted waiting for a slot")
+            try:
+                # Chromium locks its profile even in incognito mode. Isolate each
+                # process, including retries following a browser timeout.
+                with tempfile.TemporaryDirectory(prefix="apm-chrome-", ignore_cleanup_errors=True) as profile:
+                    remaining = self._remaining(url)
                     completed = subprocess.run(
-                        command,
+                        [command[0], f"--user-data-dir={profile}", *command[1:]],
                         capture_output=True,
                         text=True,
-                        timeout=self.timeout_seconds + 20,
+                        timeout=min(self.timeout_seconds, remaining) if remaining else self.timeout_seconds,
                         check=False,
                     )
-                    html = completed.stdout.strip()
-                    if completed.returncode != 0 or not html:
-                        detail = completed.stderr.strip().splitlines()[-1:] or [
-                            "empty browser response"
-                        ]
-                        raise FetchError(f"{url}: browser render failed: {detail[0]}")
-                    HttpClient._check_for_block_page(html, "text/html")
-                    return FetchResult(
-                        requested_url=url,
-                        final_url=url,
-                        content_type="text/html; charset=utf-8",
-                        text=html,
-                    )
-                except (OSError, subprocess.TimeoutExpired, FetchError) as error:
-                    last_error = error
-                    if attempt == 0:
-                        time.sleep(1 + random.random() / 4)
-        raise FetchError(f"{url}: browser render failed after retry: {last_error}") from last_error
+                html = completed.stdout.strip()
+                if completed.returncode != 0 or not html:
+                    detail = completed.stderr.strip().splitlines()[-1:] or ["empty browser response"]
+                    raise FetchError(detail[0])
+                HttpClient._check_for_block_page(html, "text/html")
+                return FetchResult(
+                    requested_url=url,
+                    final_url=url,
+                    content_type="text/html; charset=utf-8",
+                    text=html,
+                )
+            except (OSError, subprocess.TimeoutExpired, FetchError) as error:
+                if attempt:
+                    raise FetchError(f"{url}: browser render failed after retry: {error}") from error
+            finally:
+                self._render_slots.release()

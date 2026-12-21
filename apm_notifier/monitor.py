@@ -68,6 +68,7 @@ class Monitor:
         notifier: NotificationManager,
         concurrency: int,
         alert_on_first_run: bool,
+        scan_budget_seconds: int = 0,
     ) -> None:
         self.sources = sources
         self.client = client
@@ -77,6 +78,7 @@ class Monitor:
         self.concurrency = concurrency
         self.alert_on_first_run = alert_on_first_run
         self.browser = BrowserRenderer(client.timeout_seconds)
+        self.scan_budget_seconds = scan_budget_seconds
         self._notified: frozenset[tuple[str, str]] = frozenset()
         # The same career site can have several searches with different matching rules.
         sites: dict[tuple[str, str], list[str]] = {}
@@ -87,6 +89,8 @@ class Monitor:
 
     def run_once(self, dry_run: bool = False) -> RunSummary:
         LOGGER.info("Checking %d career sources", len(self.sources))
+        if self.scan_budget_seconds:
+            self.client.deadline = self.browser.deadline = time.monotonic() + self.scan_budget_seconds
         results: list[SourceResult] = []
         baseline_only = not dry_run and not self.store.is_initialized() and not self.alert_on_first_run
         delivered = 0
@@ -262,6 +266,7 @@ class Monitor:
         errors: list[str] = []
         fetched = 0
         education_checks: dict[str, Job | None] = {}
+        deferred_details: list[str] = []
         # One full employer directory costs far fewer requests than overlapping
         # Workday keyword searches and includes growth and GTM outside PM teams.
         directory_first = source.require_early_career and source.backup_board == "phenom"
@@ -308,7 +313,11 @@ class Monitor:
                                 )
                             except Exception as error:
                                 # An unavailable detail page shouldn't hide later jobs on the board.
-                                errors.append(f"{job.url}: degree check failed: {error}")
+                                message = f"{job.url}: degree check failed: {error}"
+                                if cursor and cursor.defer_visa_detail(job):
+                                    deferred_details.append(message)
+                                else:
+                                    errors.append(message)
                                 continue
                         checked = education_checks[job.fingerprint]
                         if checked is None:
@@ -325,7 +334,7 @@ class Monitor:
                 errors.append(str(error))
         if rejected:
             # Keep independently verified rejections even if a different page
-            # failed. Never move the directory cursor past an unreadable job.
+            # failed. Unreadable details are never cached as rejections.
             rejected.save()
         if cursor:
             if not errors and fetched == len(source.urls):
@@ -337,6 +346,9 @@ class Monitor:
                 errors.append("incomplete Workday listing " + ", ".join(cursor.pending))
             if cursor.gaps:
                 errors.append("incomplete Workday listing at position " + ", ".join(map(str, sorted(cursor.gaps))))
+        # The cursor records these IDs for fresh verification on the next
+        # scan. Keep the warning and partial backup active until then.
+        errors.extend(deferred_details)
         complete_backup = False
         if errors and source.backup_board and not directory_first:
             try:
@@ -354,7 +366,7 @@ class Monitor:
                 LOGGER.info("%s: checked %s via %s, %d matching posting(s)",
                             source.name, coverage, source.backup_board, recovered)
                 if not complete_backup:
-                    errors.append("LinkedIn checked for recent postings; full directory unavailable")
+                    errors.append("LinkedIn checked recent postings only, some Visa checks remain incomplete")
             except Exception as error:
                 errors.append(f"{source.backup_board} backup: {error}")
         return SourceResult(
@@ -494,6 +506,10 @@ class Monitor:
                 if source.request_method != "GET" or body or source.paginate:
                     raise ValueError("Rendered sources only support unpaginated GET requests")
                 response = self.browser.fetch(url)
+                if not response_has_job_signal(response.text, response.content_type):
+                    # A successful Chrome exit can still be an empty JS shell.
+                    # The normal validation below must pass on the second render.
+                    response = self.browser.fetch(url)
             else:
                 response = self.client.fetch(
                     page_url, source.headers, method=source.request_method, body=body,

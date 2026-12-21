@@ -14,6 +14,8 @@ from .models import FetchResult, Job, Source
 class VisaRejections:
     """Avoid repeatedly fetching the same ineligible ad from Visa's rate-limited board."""
 
+    TTL = timedelta(hours=2).total_seconds()
+
     def __init__(self, directory: Path, year: int) -> None:
         self.path = directory / f"visa-ineligible-{year}.json"
         self.now = datetime.now(timezone.utc).timestamp()
@@ -22,7 +24,7 @@ class VisaRejections:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 self.entries = {key: stamp for key, stamp in data.items()
-                                if type(stamp) in (float, int) and self.now - 1800 < stamp <= self.now}
+                                if type(stamp) in (float, int) and self.now - self.TTL < stamp <= self.now}
         except (OSError, ValueError):
             pass
 
@@ -71,6 +73,8 @@ class WorkdayCursor:
         # Keep a bounded per-scan lookup budget for missing ad details, separate
         # from pagination. A persistently damaged card must not stall the board.
         self.pending: dict[str, int] = {}
+        self.positions: dict[str, int] = {}
+        self.retry_details: dict[str, int] = {}
         self.gaps: set[int] = set()
         self.incomplete: set[str] = set()
         self.offsets: set[int] = set()
@@ -112,7 +116,8 @@ class WorkdayCursor:
             req = _requisition(row)
             if _complete(row):
                 visible.append(row)
-                if req in self.pending and re.search(rf"_{re.escape(req)}(?:-\d+)?$", row["externalPath"]):
+                if req and re.search(rf"_{re.escape(req)}(?:-\d+)?$", row["externalPath"]):
+                    self.positions[req] = offset
                     self.pending.pop(req, None)
                 continue
             if req:
@@ -123,6 +128,18 @@ class WorkdayCursor:
             # Only used by the cursor. Never pass a synthetic URL to extraction.
             row["externalPath"] = "unresolved:" + (req or f"position:{offset + index}")
         return visible
+
+    def defer_visa_detail(self, job: Job) -> bool:
+        """Only advance past an unreadable detail when its exact ID can be retried."""
+        if self.path is None or job.source_id != "visa" or "/wday/cxs/" not in self.query:
+            return False
+        match = re.fullmatch(r"req:(REF[0-9]+[A-Z]?)", job.role_key[1])
+        if not match or match[1] not in self.positions:
+            return False
+        # Defer until the next scan. Re-reading this card now would spend a
+        # second request on the same rate-limited posting.
+        self.retry_details[match[1]] = self.positions[match[1]]
+        return True
 
     def recover(self, client: HttpClient, source: Source, total: int) -> list[FetchResult]:
         """Look up a few incomplete requisitions in the same employer search."""
@@ -158,6 +175,7 @@ class WorkdayCursor:
                     and re.fullmatch(rf"/job/[^?#]+_{re.escape(req)}(?:-\d+)?", row["externalPath"])
                     and isinstance(row.get("locationsText"), str) and row["locationsText"].strip()):
                 results.append(response)
+                self.positions[req] = offset
                 del self.pending[req]
         return results
 
@@ -226,6 +244,6 @@ class WorkdayCursor:
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"checked": self.now.isoformat(), "first": self.first,
                                          "query": self.query, "next": self.next,
-                                         "initial": self.initial, "pending": self.pending,
+                                         "initial": self.initial, "pending": self.pending | self.retry_details,
                                          "gaps": sorted(self.gaps)}), encoding="utf-8")
         temporary.replace(self.path)

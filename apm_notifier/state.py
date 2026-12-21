@@ -195,19 +195,19 @@ class StateStore:
             last_success = now
             last_error = "; ".join(result.errors)[:1000]
             failure_started_at = None
-            previous_alert = None
+            # Recovery ends the outage, but a brief success must not reset
+            # the seven-day limit on delivered warnings for this career site.
         else:
             failures = prior_failures + 1
             last_success = None
             last_error = "; ".join(result.errors)[:1000] or "unknown source failure"
             failure_started_at = previous_failure_start or now
             if len(group) > 1:
-                # Carry the latest warning across overlapping outages on the same site.
-                # Existing per-search timestamps also cover upgrades during an outage.
+                # Include recovered searches in the site's delivery history.
                 placeholders = ",".join("?" for _ in group)
                 previous_alert = self.connection.execute(
                     f"SELECT MAX(health_alerted_at) FROM source_health "
-                    f"WHERE source_id IN ({placeholders}) AND consecutive_failures > 0",
+                    f"WHERE source_id IN ({placeholders})",
                     group,
                 ).fetchone()[0]
 

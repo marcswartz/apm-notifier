@@ -128,9 +128,56 @@ class WorkdayRecoveryTests(unittest.TestCase):
             path = self.path / "visa-ineligible-2027.json"
             entries = json.loads(path.read_text())
             self.assertEqual(len(entries), 1)
-            path.write_text(json.dumps({key: value - 1801 for key, value in entries.items()}))
+            path.write_text(json.dumps({key: value - 3600 for key, value in entries.items()}))
+            self.assertEqual(len(self.monitor._check_source(self.source).jobs), 1)
+            path.write_text(json.dumps({key: value - 7201 for key, value in entries.items()}))
             self.assertEqual(len(self.monitor._check_source(self.source).jobs), 2)
-            self.assertEqual(detail.call_count, 6)
+            self.assertEqual(detail.call_count, 7)
+
+    def test_failed_visa_detail_does_not_stall_rotation_and_retries_exact_id(self):
+        rows = [self.row(f"REF{i}W") for i in range(16)]
+        calls = []
+
+        def fetch(url, headers, method, body):
+            data = json.loads(body)
+            calls.append(data["searchText"] or data["offset"])
+            if data["searchText"]:
+                return self.page([rows[6]])
+            offset = data["offset"]
+            return self.page(rows[offset:offset + 2], len(rows))
+
+        self.client.fetch.side_effect = fetch
+        self.assertTrue(self.monitor._check_source(self.source).succeeded)
+        calls.clear()
+        rows[6]["requirement"] = ""
+        def read(client, job, search_url):
+            if job.url.endswith("REF6W"):
+                raise FetchError("HTTP Error 429")
+            return job.requirements
+
+        with patch("apm_notifier.monitor.eligibility.read_description", side_effect=read):
+            result = self.monitor._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertIn("429", result.errors[0])
+        self.assertEqual(calls, [0, 2, 4, 6, 8])
+        self.assertFalse(any(j.url.endswith("REF6W") for j in result.jobs))
+        path = self.path / "workday-visa.json"
+        self.assertEqual(json.loads(path.read_text())["pending"], {"REF6W": 6})
+
+        # A second failed check must remain pending, even when the directory
+        # has advanced and only an exact search returns the listing.
+        calls.clear()
+        with patch("apm_notifier.monitor.eligibility.read_description", side_effect=read):
+            result = self.monitor._check_source(self.source)
+        self.assertFalse(result.succeeded)
+        self.assertEqual(calls, [0, 2, 10, 12, 14, "REF6W"])
+        self.assertEqual(json.loads(path.read_text())["pending"], {"REF6W": 6})
+        self.assertTrue(any(j.url.endswith("REF15W") for j in result.jobs))
+        rows[6]["requirement"] = "MBA required."
+        result = self.monitor._check_source(self.source)
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertFalse(any(j.url.endswith("REF6W") for j in result.jobs))
+        self.assertEqual(json.loads(path.read_text())["pending"], {})
 
     def test_exact_id_uses_same_region_and_full_eligibility_checks(self):
         self.client.fetch.side_effect = [
