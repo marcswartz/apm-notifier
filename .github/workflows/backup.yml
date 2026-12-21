@@ -34,6 +34,7 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && !cancelled() && (needs.check.result != 'success' || needs.check.outputs.scan == 'true')
     uses: ./.github/workflows/monitor.yml
     secrets:
+      TINYFISH_API_KEY: ${{ secrets.TINYFISH_API_KEY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 

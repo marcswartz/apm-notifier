@@ -25,6 +25,26 @@ The notifier checks **55 employers** for 2027 full-time graduate roles and summe
 - Requisition IDs and canonical links preserve deduplication across scans. Telegram groups multiple summer community results with individual links. Undelivered roles must qualify again before retry. A sustained failure triggers a warning after 15 minutes for TikTok or six hours for other sites, with at most one delivered warning per career site in seven days. A recovery clears the outage timer and preserves the warning history. This limit never applies to job alerts.
 - A successful scan describes the configured pages checked. It cannot guarantee instant discovery of every vacancy. The workflow log reports each source's status separately.
 
+## Hourly discovery
+
+After the first successful scan each UTC hour with restored history, the cloud workflow uses
+[TinySearch](https://docs.tinyfish.ai/tinysearch) to look for additional roles. Set
+`TINYFISH_API_KEY` as a GitHub Actions secret to enable it. Both primary and backup scans use
+the same lock, clock marker and SQLite history. The search step has a separate 90-second limit.
+It uses up to 22 searches per pass, with US, Canadian and UK rankings rotating each hour.
+Search results may lag or omit a job. Indexed LinkedIn headlines supply search terms only.
+This step never signs into LinkedIn, reads a mailbox or alerts from a search snippet.
+
+Only a live Greenhouse, Ashby or Lever listing published within seven days qualifies. The
+extra search checks for specific duties in technology products, marketing, growth or GTM,
+rejects sales prospecting and requires evidence of new-grad level or a summer term.
+Employer posting IDs, board URLs, and exact normalized company, title and location combinations
+are checked against prior alerts. Reposts with changed identifiers and wording may still slip
+through. Distinct openings with identical names and locations may be suppressed by this check.
+Unverified matches and empty scans stay quiet. Partial results appear in Actions logs.
+A failed delivery is rechecked on the next hourly pass. The main employer checks still run on
+their own schedule with their existing criteria and health notifications.
+
 ## Quick start with Docker
 
 Docker is the easiest way to leave the service running on a Mac, home server, or small cloud host.

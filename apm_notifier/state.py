@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 import sqlite3
 
+from .discovery_identity import History
 from .models import Job, SourceResult, posting_key, utc_now
 
 
@@ -90,6 +91,9 @@ class StateStore:
 
     def record_jobs(self, jobs: tuple[Job, ...]) -> None:
         checked_at = utc_now()
+        # If the hourly pass alerted first, suppress the equivalent community
+        # or employer listing too. Keep the direct feeds' existing IDs intact.
+        hourly = History(self.connection, hourly_only=True)
         known_roles = {}
         for row in self.connection.execute("SELECT fingerprint, company, url, requisition_id FROM jobs"):
             known_roles[posting_key(row["company"], row["url"])] = row["fingerprint"]
@@ -108,6 +112,8 @@ class StateStore:
                     )
                     known_roles[job.role_key] = existing_fingerprint
                     known_roles[url_key] = existing_fingerprint
+                    continue
+                if hourly.contains(job):
                     continue
                 self.connection.execute(
                     """
