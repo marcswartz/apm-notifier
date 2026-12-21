@@ -13,7 +13,7 @@ from .extract import CareerHTMLParser, LinkedInJobCardParser, extract_jobs, resp
 from . import ea, eightfold, hubspot, linkedin_careers, partner_boards, phenom, revolut, uber
 from . import eligibility, listings, new_boards, search_pages, sitemap_jobs, targeted
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from .fetch import BrowserRenderer, HttpClient
+from .fetch import BrowserRenderer, FetchError, HttpClient, ScanBudgetExceeded
 from .filtering import INTERNSHIP, RoleFilter
 from .models import FetchResult, Job, Source, SourceResult, canonical_url, posting_key
 from .notify import NotificationManager
@@ -267,6 +267,8 @@ class Monitor:
         fetched = 0
         education_checks: dict[str, Job | None] = {}
         deferred_details: list[str] = []
+        nvidia_seen: set[tuple[str, str]] = set()
+        nvidia_unresolved: set[tuple[str, str]] = set()
         # One full employer directory costs far fewer requests than overlapping
         # Workday keyword searches and includes growth and GTM outside PM teams.
         directory_first = source.require_early_career and source.backup_board == "phenom"
@@ -288,10 +290,11 @@ class Monitor:
                 path = Path(directory) / f"workday-{source.id}.json"
                 if source.id == "visa" and source.require_early_career:
                     rejected = VisaRejections(Path(directory), self.role_filter.target_year)
-            # Keep the complete newest-page overlap, but spread Visa's older
+            # Keep the complete newest-page overlap, but spread older
             # 20-row pages over more scans to stay within its request budget.
+            limited = source.backup_board == "visa-linkedin" or source.id == "nvidia"
             cursor = WorkdayCursor(path, source.urls[0] + source.request_bodies[0],
-                                   rotation_pages=1 if source.backup_board == "visa-linkedin" else 3)
+                                   rotation_pages=1 if limited else 3)
         for index, url in enumerate(source.urls):
             try:
                 if source.require_early_career and source.id.endswith("community-backcheck"):
@@ -299,6 +302,11 @@ class Monitor:
                     fetched += 1
                     continue
                 for job in self._source_jobs(source, index, url, cursor):
+                    # Previously notified IDs can never trigger another alert.
+                    # Do not spend NVIDIA's limited requests re-reading them.
+                    if source.id == "nvidia" and job.role_key in self._notified:
+                        nvidia_seen.add(job.role_key)
+                        continue
                     if source.verify_job_links and not self.client.url_exists(job.url):
                         LOGGER.warning("Skipping confirmed dead back-check link: %s", job.url)
                         continue
@@ -314,7 +322,9 @@ class Monitor:
                             except Exception as error:
                                 # An unavailable detail page shouldn't hide later jobs on the board.
                                 message = f"{job.url}: degree check failed: {error}"
-                                if cursor and cursor.defer_visa_detail(job):
+                                if source.id == "nvidia":
+                                    nvidia_unresolved.add(job.role_key)
+                                if cursor and cursor.defer_detail(job):
                                     deferred_details.append(message)
                                 else:
                                     errors.append(message)
@@ -342,30 +352,45 @@ class Monitor:
             elif not any("degree check failed" in error or "boundary" in error
                          or "incomplete Workday listing" in error for error in errors):
                 cursor.checkpoint()
+            if source.id == "nvidia":
+                if errors:
+                    cursor.remember_failed_details()
+                nvidia_unresolved.update((source.name.casefold(), "req:" + req.upper()) for req in cursor.pending)
+                nvidia_unresolved.difference_update(self._notified)
             if cursor.pending and not any("incomplete Workday listing" in error for error in errors):
                 errors.append("incomplete Workday listing " + ", ".join(cursor.pending))
             if cursor.gaps:
                 errors.append("incomplete Workday listing at position " + ", ".join(map(str, sorted(cursor.gaps))))
         # The cursor records these IDs for fresh verification on the next
         # scan. Keep the warning and partial backup active until then.
+        directory_failed = bool(errors)
         errors.extend(deferred_details)
+        if nvidia_seen:
+            LOGGER.info("NVIDIA: skipped detail requests for %d already notified requisition(s)", len(nvidia_seen))
         complete_backup = False
-        if errors and source.backup_board and not directory_first:
+        # For an isolated NVIDIA detail failure the exact official backup has
+        # already been tried. Don't spend another 25+ requests repeating it.
+        if errors and source.backup_board and not directory_first and (directory_failed or source.id != "nvidia"):
             try:
                 backup = BACKUP_SEARCHES[source.backup_board]
                 recovered = 0
-                for job in backup(self.client, source, self.role_filter):
+                options = {"notified": self._notified} if source.id == "nvidia" and self._notified else {}
+                for job in backup(self.client, source, self.role_filter, **options):
+                    if source.id == "nvidia" and job.requirements:
+                        nvidia_unresolved.discard(job.role_key)
                     if source.require_early_career:
                         job = self._verified_job(source, job, job.url)
                         if job is None:
                             continue
                     jobs[job.fingerprint] = job
                     recovered += 1
-                complete_backup = source.backup_board != "visa-linkedin"
+                complete_backup = source.backup_board != "visa-linkedin" and not nvidia_unresolved
                 coverage = "official directory" if complete_backup else "partial listings"
                 LOGGER.info("%s: checked %s via %s, %d matching posting(s)",
                             source.name, coverage, source.backup_board, recovered)
-                if not complete_backup:
+                if nvidia_unresolved:
+                    errors.append("NVIDIA backup did not verify all failed descriptions")
+                elif not complete_backup:
                     errors.append("LinkedIn checked recent postings only, some Visa checks remain incomplete")
             except Exception as error:
                 errors.append(f"{source.backup_board} backup: {error}")
@@ -403,6 +428,9 @@ class Monitor:
         deferred = set()
 
         def verify(job: Job) -> tuple[bool, Job | None]:
+            if (urlsplit(job.url).hostname == "nvidia.wd5.myworkdayjobs.com"
+                    and posting_key("NVIDIA", job.url) in self._notified):
+                return True, None
             if time.monotonic() >= deadline:
                 return False, None
             if not self.role_filter.allows_bachelors("", job.title):
@@ -449,6 +477,16 @@ class Monitor:
                 detail = eligibility.read_description(client or self.client, job, search_url)
         except eligibility.PostingClosed:
             return None
+        except ScanBudgetExceeded:
+            raise
+        except (FetchError, ValueError) as error:
+            if source.id != "nvidia" or job.requirements or source.backup_board != "eightfold":
+                raise
+            try:
+                detail = eightfold.nvidia_description(client or self.client, job)
+            except (FetchError, ValueError) as backup_error:
+                raise ValueError(f"{error}; exact NVIDIA backup failed: {backup_error}") from backup_error
+            LOGGER.info("NVIDIA: verified %s via official backup", job.role_key[1])
         if not eligibility.eligible(self.role_filter, job.title, detail):
             if rejected and not job.requirements:
                 rejected.entries[rejected.key(job)] = rejected.now

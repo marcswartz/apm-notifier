@@ -129,11 +129,12 @@ class WorkdayCursor:
             row["externalPath"] = "unresolved:" + (req or f"position:{offset + index}")
         return visible
 
-    def defer_visa_detail(self, job: Job) -> bool:
+    def defer_detail(self, job: Job) -> bool:
         """Only advance past an unreadable detail when its exact ID can be retried."""
-        if self.path is None or job.source_id != "visa" or "/wday/cxs/" not in self.query:
+        patterns = {"visa": r"req:(REF[0-9]+[A-Z]?)", "nvidia": r"req:(JR[0-9]+)"}
+        if self.path is None or job.source_id not in patterns or "/wday/cxs/" not in self.query:
             return False
-        match = re.fullmatch(r"req:(REF[0-9]+[A-Z]?)", job.role_key[1])
+        match = re.fullmatch(patterns[job.source_id], job.role_key[1])
         if not match or match[1] not in self.positions:
             return False
         # Defer until the next scan. Re-reading this card now would spend a
@@ -236,6 +237,16 @@ class WorkdayCursor:
         if self.initial and self.first and self.progress > self.cursor:
             self.next = self.progress
             self.save()
+
+    def remember_failed_details(self) -> None:
+        """Keep retry IDs without advancing past a later failed page."""
+        if self.path is None or not self.retry_details:
+            return
+        saved = WorkdayCursor(self.path, self.query)
+        saved.first = sorted(saved.previous)
+        saved.next = saved.cursor
+        saved.pending.update(self.retry_details)
+        saved.save()
 
     def save(self) -> None:
         if self.path is None:

@@ -141,7 +141,7 @@ class StateStore:
                 known_roles[url_key] = job.fingerprint
 
     def notified_postings(self) -> frozenset[tuple[str, str]]:
-        """Snapshot for ordering lookups only. Workers cannot use the SQLite connection."""
+        """Snapshot of previously notified postings for lookup decisions. Workers cannot use the SQLite connection."""
         rows = self.connection.execute(
             "SELECT company, url, requisition_id FROM jobs WHERE notified_at IS NOT NULL"
         )
