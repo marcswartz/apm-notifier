@@ -39,7 +39,7 @@ def _positions(client: HttpClient, domain: str, query: dict[str, str]) -> Iterat
             yield row
 
 
-def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> tuple[Job, ...]:
+def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> Iterator[Job]:
     domain = DOMAINS[source.id]
     countries = {"GB" if code == "UK" else code for code in role_filter.allowed_countries}
     if source.id == "autodesk-canada":
@@ -58,7 +58,6 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
     if not queries:
         raise ValueError(f"{source.name} careers search has no configured queries")
     checked: set[int] = set()
-    matches: list[Job] = []
     for query in queries:
         for row in _positions(client, domain, query):
             position_id = row["id"]
@@ -93,8 +92,9 @@ def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> 
                 description = posting["jobDescription"]
                 if not role_filter.allows_bachelors(description, title):
                     continue
-            matches.append(Job(
+            # Hand each verified posting to Monitor before reading more pages.
+            # A later timeout must still fail coverage without losing these jobs.
+            yield Job(
                 source.id, source.name, title, f"https://jobs.{domain}/careers/job/{position_id}",
                 "; ".join(locations), requirements=description, requisition_id=row["atsJobId"],
-            ))
-    return tuple(matches)
+            )

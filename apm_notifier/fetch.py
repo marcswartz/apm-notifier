@@ -29,6 +29,12 @@ DEFAULT_HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
     ),
 }
+# Seconds between reads and minimum delay after an HTTP 429, respectively.
+BOARD_LIMITS = {
+    "visa.wd5.myworkdayjobs.com": (8, 30),
+    "nvidia.wd5.myworkdayjobs.com": (3, 10),
+    "jobs.nvidia.com": (3, 15),
+}
 BLOCK_MARKERS = (
     "access denied",
     "attention required! | cloudflare",
@@ -70,8 +76,7 @@ class HttpClient:
         self.ssl_context = trusted_ssl_context()
         self._board_pacing = {
             host: (threading.Lock(), 0.0)
-            for host in ("visa.wd5.myworkdayjobs.com", "nvidia.wd5.myworkdayjobs.com", "jobs.nvidia.com",
-                         "linkedin.com")
+            for host in (*BOARD_LIMITS, "linkedin.com")
         }
 
     def for_community_details(self) -> HttpClient:
@@ -133,19 +138,21 @@ class HttpClient:
                 retry_after = error.headers.get("Retry-After", "")
                 delay = int(retry_after) if retry_after.isdigit() else 1.5 * (attempt + 1)
                 host = urlsplit(url).hostname
-                visa_limited = error.code == 429 and host == "visa.wd5.myworkdayjobs.com"
-                if visa_limited:
+                if error.code == 429 and host in BOARD_LIMITS:
                     # A throttled detail also affects the next directory page.
                     # Share the cooldown with other users of this board.
-                    delay = max(delay, 30)
+                    cooldown = BOARD_LIMITS[host][1]
+                    delay = max(delay, cooldown)
                     lock, _ = self._board_pacing[host]
                     with lock:
                         until = max(self._board_pacing[host][1], time.monotonic() + delay)
                         self._board_pacing[host] = (lock, until)
-                if attempt + 1 == self.attempts or delay > (30 if visa_limited else 10):
+                    if delay > cooldown:
+                        break
+                    continue  # The shared host timer handles the wait on retry.
+                if attempt + 1 == self.attempts or delay > 10:
                     break  # Defer to the next scheduled check instead of retrying early.
-                if not visa_limited:
-                    self._wait(delay + random.random() / 4)
+                self._wait(delay + random.random() / 4)
             except (
                 TimeoutError,
                 URLError,
@@ -170,9 +177,8 @@ class HttpClient:
     def _pace_board(self, url: str) -> None:
         """Space out search, detail and retry requests to each rate-limited board."""
         host = urlsplit(url).hostname
-        if host not in self._board_pacing or host == "linkedin.com":
-            return
-        self._pace(host, 8.0 if host == "visa.wd5.myworkdayjobs.com" else 1.25)
+        if host in BOARD_LIMITS:
+            self._pace(host, BOARD_LIMITS[host][0])
 
     def _pace(self, host: str, interval: float) -> None:
         lock, _ = self._board_pacing[host]

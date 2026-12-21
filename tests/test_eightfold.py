@@ -4,6 +4,7 @@ import unittest
 from urllib.parse import parse_qs, urlsplit
 
 from apm_notifier.eightfold import search_jobs
+from apm_notifier.fetch import FetchError
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Source
 
@@ -26,7 +27,24 @@ class EightfoldSearchTests(unittest.TestCase):
                 data = pages[int(params["start"][0])]
             return FetchResult(url, url, "application/json", json.dumps({"status": 200, "data": data}))
         client = type("Client", (), {"fetch": staticmethod(fetch)})()
-        return search_jobs(client, self.source, self.role_filter)
+        return tuple(search_jobs(client, self.source, self.role_filter))
+
+    def test_verified_posting_survives_a_later_directory_timeout(self):
+        row = self.posting(1, ["Toronto, ON, CA"])
+        def fetch(url):
+            if "start=1" in url:
+                raise FetchError("timed out")
+            if "position_details" in url:
+                data = {"atsJobId": "26WD1", "jobDescription": "Bachelor's degree."}
+            else:
+                data = {"count": 2, "positions": [row]}
+            return FetchResult(url, url, "application/json", json.dumps({"status": 200, "data": data}))
+
+        client = type("Client", (), {"fetch": staticmethod(fetch)})()
+        jobs = search_jobs(client, self.source, self.role_filter)
+        self.assertEqual(next(jobs).requisition_id, "26WD1")
+        with self.assertRaisesRegex(FetchError, "timed out"):
+            next(jobs)
 
     @staticmethod
     def posting(number, locations, title="Product Manager Intern – Summer 2027"):
