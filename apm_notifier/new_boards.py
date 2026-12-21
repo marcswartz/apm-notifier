@@ -1,4 +1,4 @@
-"""Job descriptions from public Greenhouse, Lever and Rippling boards."""
+"""Job descriptions from public Greenhouse, Lever, Ashby and Rippling boards."""
 from __future__ import annotations
 
 from collections.abc import Iterator
@@ -9,7 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .extract import CareerHTMLParser, _location_text, _matches_title
 from .fetch import FetchError, HttpClient
-from .filtering import RoleFilter, US_STATE_ABBREVIATION
+from .filtering import INTERNSHIP, RoleFilter, US_STATE_ABBREVIATION
 from .models import Job, Source, normalize_space
 
 
@@ -128,7 +128,13 @@ def _lever(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator[Jo
         raise ValueError("Lever scan incomplete: " + "; ".join(errors))
 
 
-def _rippling_html_post(client: HttpClient, url: str, ad: str) -> dict:
+def _rippling_matches(post: dict, source: Source, url: str, ad: str) -> bool:
+    return (isinstance(post, dict) and post.get("uuid") == ad and post.get("url") == url
+            and post.get("companyName") == source.name and isinstance(post.get("board"), dict)
+            and post["board"].get("slug") == source.id)
+
+
+def _rippling_html_post(client: HttpClient, source: Source, url: str, ad: str) -> dict:
     parser = CareerHTMLParser()
     parser.feed(client.fetch(url).text)
     for script in parser.json_scripts:
@@ -136,24 +142,22 @@ def _rippling_html_post(client: HttpClient, url: str, ad: str) -> dict:
             post = json.loads(script)["props"]["pageProps"]["apiData"]["jobPost"]
         except (ValueError, KeyError, TypeError):
             continue
-        if isinstance(post, dict) and post.get("uuid") == ad and post.get("companyName") == "Rippling":
+        if _rippling_matches(post, source, url, ad):
             return post
     raise ValueError("missing matching Rippling job detail")
 
 
-def _rippling_post(client: HttpClient, board: str, url: str, ad: str) -> dict:
+def _rippling_post(client: HttpClient, source: Source, url: str, ad: str) -> dict:
     # The public directory's JSON detail remains available when the
     # application website declines automated requests. Keep the HTML backup.
     try:
-        post = json.loads(client.fetch(f"{board}/{ad}").text)
-        if (not isinstance(post, dict) or post.get("uuid") != ad or post.get("url") != url
-                or post.get("companyName") != "Rippling" or not isinstance(post.get("board"), dict)
-                or post["board"].get("slug") != "rippling"):
+        post = json.loads(client.fetch(f"{source.urls[0]}/{ad}").text)
+        if not _rippling_matches(post, source, url, ad):
             raise ValueError("mismatched Rippling board detail")
         return post
     except (FetchError, ValueError) as error:
         try:
-            return _rippling_html_post(client, url, ad)
+            return _rippling_html_post(client, source, url, ad)
         except (FetchError, ValueError) as backup:
             raise ValueError(f"{error}; application page: {backup}") from backup
 
@@ -170,7 +174,7 @@ def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator
         title = normalize_space(row.get("name"))
         url = row.get("url")
         if (not isinstance(ad, str) or not re.fullmatch(r"[\w-]+", ad)
-                or not title or url != f"https://ats.rippling.com/rippling/jobs/{ad}"):
+                or not title or url != f"https://ats.rippling.com/{source.id}/jobs/{ad}"):
             errors.append(f"{ad} invalid listing")
             continue
         if not _matches_title(roles, title, source):
@@ -183,12 +187,16 @@ def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator
             postings.setdefault((ad, title, url), {})[place] = None
     for (ad, title, url), locations in postings.items():
         try:
-            post = _rippling_post(client, source.urls[0], url, ad)
+            post = _rippling_post(client, source, url, ad)
             if post.get("unlistedFromSearch"):
                 continue
             title = normalize_space(post.get("name"))
             if not title:
                 raise ValueError("missing current title")
+            if source.id == "opendoor" and not INTERNSHIP.search(title):
+                kind = (post.get("employmentType") or {}).get("id", "")
+                if re.search(r"part[ -]?time|contract|temporary", kind, re.I):
+                    continue
             if not _matches_title(roles, title, source):
                 continue
             text = _description((post.get("description") or {}).get("role"))
@@ -201,13 +209,60 @@ def _rippling(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator
         raise ValueError("Rippling scan incomplete: " + "; ".join(errors))
 
 
+def _ashby(client: HttpClient, source: Source, roles: RoleFilter) -> Iterator[Job]:
+    """Read public jobs, including remote roles with country data only in the address."""
+    data = json.loads(client.fetch(source.urls[0]).text)
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+        raise ValueError("Ashby omitted its job list")
+    errors = []
+    for row in data["jobs"]:
+        if not isinstance(row, dict):
+            errors.append("invalid Ashby listing")
+            continue
+        if row.get("isListed") is False:
+            continue
+        ad, url = row.get("id"), row.get("jobUrl")
+        title = normalize_space(row.get("title"))
+        if (not isinstance(ad, str) or not re.fullmatch(r"[\w-]+", ad) or not title
+                or url != f"https://jobs.ashbyhq.com/{source.id}/{ad}"):
+            errors.append(f"{ad} invalid Ashby listing")
+            continue
+        kind = row.get("employmentType")
+        if kind in {"Intern", "Internship"} and not INTERNSHIP.search(title):
+            title += " Intern"
+        if kind in {"Contract", "PartTime", "Temporary"} and not INTERNSHIP.search(title):
+            continue
+        if not _matches_title(roles, title, source):
+            continue
+        locations = []
+        for office in [row, *(row.get("secondaryLocations") or [])]:
+            address = (office.get("address") or {}).get("postalAddress") or {}
+            country = address.get("addressCountry")
+            place = office.get("location") or _location_text(address)
+            if roles.matches_location(country or place, "" if country else title):
+                locations.append(", ".join(dict.fromkeys(filter(None, (place, country)))))
+        if not locations:
+            continue
+        try:
+            text = _description(row.get("descriptionHtml") or row.get("descriptionPlain"))
+        except ValueError as error:
+            errors.append(f"{ad} {error}")
+            continue
+        yield Job(source.id, source.name, title, url, "; ".join(dict.fromkeys(locations)),
+                  requirements=text, requisition_id=ad)
+    if errors:
+        raise ValueError("Ashby scan incomplete: " + "; ".join(errors))
+
+
 def search_jobs(client: HttpClient, source: Source, role_filter: RoleFilter) -> Iterator[Job]:
     host = urlsplit(source.urls[0]).hostname
     if host in {"api.greenhouse.io", "boards-api.greenhouse.io"}:
         yield from _greenhouse(client, source, role_filter)
     elif host == "api.lever.co":
         yield from _lever(client, source, role_filter)
-    elif host == "api.rippling.com" and source.id == "rippling":
+    elif host == "api.rippling.com" and source.id in {"rippling", "opendoor"}:
         yield from _rippling(client, source, role_filter)
+    elif host == "api.ashbyhq.com":
+        yield from _ashby(client, source, role_filter)
     else:
         raise ValueError(f"Unrecognized employer feed for {source.name}")

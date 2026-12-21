@@ -2,9 +2,11 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock
 
+from apm_notifier.config import PROJECT_ROOT, load_sources
 from apm_notifier.fetch import FetchError
 from apm_notifier.filtering import RoleFilter
 from apm_notifier.models import FetchResult, Job, Source
+from apm_notifier.monitor import Monitor
 from apm_notifier.new_boards import SPOTIFY_DIRECTORY, search_jobs
 
 
@@ -55,6 +57,68 @@ def detail(ad, **overrides):
 
 
 class EmployerBoardTests(TestCase):
+    def check_board(self, key, *pages):
+        source = next(s for s in load_sources(PROJECT_ROOT / "config/sources.json") if s.id == key)
+        client = client_for(*pages)
+        client.timeout_seconds = 5
+        result = Monitor((source,), client, ROLES, None, None, 1, False)._check_source(source)
+        return client, result
+
+    def test_opendoor_uses_its_own_directory_and_verifies_each_description(self):
+        board_url = "https://api.rippling.com/platform/api/ats/v1/board/opendoor/jobs"
+        link = "https://ats.rippling.com/opendoor/jobs/"
+        title = "Product Manager Graduate - 2027 Start"
+        rows = [dict(rippling(ad, place), name=title, url=link + ad)
+                for ad, place in (("1", "Toronto, Canada"), ("1", "Miami, FL"),
+                                  ("2", "Toronto, Canada"), ("3", "London, UK"))]
+        opendoor = dict(companyName="Opendoor", board={"slug": "opendoor"}, name=title)
+        client, result = self.check_board(
+            "opendoor", rows, json_detail("1", url=link + "1", **opendoor),
+            FetchError("Unavailable"), detail("2", url=link + "2", **opendoor,
+                                               description={"role": "MBA required."}),
+            json_detail("3", url=link + "3", **opendoor, employmentType={"id": "Part-time"}),
+        )
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertEqual([c.args[0] for c in client.fetch.call_args_list],
+                         [board_url, board_url + "/1", board_url + "/2", link + "2", board_url + "/3"])
+        self.assertEqual(len(result.jobs), 1)
+        job, = result.jobs
+        self.assertEqual((job.company, job.url, job.location), ("Opendoor", link + "1", "Toronto, Canada; Miami, FL"))
+
+    def test_opendoor_rejects_another_employer_on_both_detail_paths(self):
+        url = "https://ats.rippling.com/opendoor/jobs/1"
+        row = dict(rippling("1", "Toronto, Canada"), url=url)
+        _, result = self.check_board("opendoor", [row], json_detail("1", url=url), detail("1", url=url))
+        self.assertFalse(result.succeeded)
+        self.assertEqual(result.jobs, ())
+
+    def test_wispr_flow_uses_listed_roles_and_verifies_secondary_offices_and_degree(self):
+        def listing(ad, **options):
+            return {"id": ad, "jobUrl": f"https://jobs.ashbyhq.com/wispr-flow/{ad}",
+                    "title": "Growth Analyst", "employmentType": "FullTime", "isListed": True,
+                    "location": "Remote", "address": {"postalAddress": {"addressCountry": "United States"}},
+                    "descriptionPlain": "Open to new graduates. Bachelor's degree welcome.", **options}
+
+        rows = [listing("a"), listing("b", isListed=False), listing("c", employmentType="PartTime"),
+                listing("d", title="Marketing Intern - Summer 2027", descriptionHtml="<p>MBA required.</p>"),
+                listing("e", title="GTM Operations", employmentType="Intern", location="Bangalore",
+                        address=None, secondaryLocations=[{"location": "Toronto", "address": {
+                            "postalAddress": {"addressCountry": "Canada"}}}]),
+                listing("f", title="Product Manager, New Grad", descriptionPlain="Active TS/SCI clearance required."),
+                listing("g", title="Growth Intern, Fall 2027")]
+        client, result = self.check_board("wispr-flow", {"jobs": rows})
+        client.fetch.assert_called_once_with("https://api.ashbyhq.com/posting-api/job-board/wispr-flow")
+        self.assertTrue(result.succeeded, result.errors)
+        self.assertEqual([(j.company, j.requisition_id, j.location) for j in result.jobs],
+                         [("Wispr Flow", "a", "Remote, United States"), ("Wispr Flow", "e", "Toronto, Canada")])
+
+    def test_wispr_flow_does_not_silently_accept_a_missing_board_or_mismatched_url(self):
+        for data in ({}, {"jobs": [{"title": "Marketing Intern", "id": "x",
+                                    "jobUrl": "https://jobs.ashbyhq.com/another/x"}]}):
+            _, result = self.check_board("wispr-flow", data)
+            self.assertFalse(result.succeeded)
+            self.assertEqual(result.jobs, ())
+
     def test_greenhouse_content_and_location_metadata(self):
         url = "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
         source = board("cloudflare", url, url_template="https://job-boards.greenhouse.io/cloudflare/jobs/{id}")

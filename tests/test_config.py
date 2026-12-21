@@ -67,6 +67,8 @@ class SaveEnvironmentTests(unittest.TestCase):
             "vercel",
             "rippling",
             "oura",
+            "opendoor",
+            "wispr-flow",
             "ea",
             "shopify",
             "cloudflare",
@@ -117,7 +119,7 @@ class SaveEnvironmentTests(unittest.TestCase):
         self.assertIn("newgrad-community-backcheck", by_id)
         extras = {"newgrad-community-backcheck", "summer-2027-community-backcheck", "yc-startups"}
         self.assertTrue(extras <= by_id.keys())
-        self.assertEqual(len(by_id.keys() - extras), 53)
+        self.assertEqual(len(by_id.keys() - extras), 55)
         for source in sources:
             with self.subTest(source=source.id):
                 self.assertTrue(source.verify_all_education)

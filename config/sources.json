@@ -922,6 +922,30 @@
       "include_adjacent_marketing": true,
       "require_early_career": true,
       "job_board": "employer-feed"
+    },
+    {
+      "id": "opendoor",
+      "name": "Opendoor",
+      "career_url": "https://www.opendoor.com/careers/open-positions",
+      "urls": [
+        "https://api.rippling.com/platform/api/ats/v1/board/opendoor/jobs"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
+    },
+    {
+      "id": "wispr-flow",
+      "name": "Wispr Flow",
+      "career_url": "https://wisprflow.ai/careers",
+      "urls": [
+        "https://api.ashbyhq.com/posting-api/job-board/wispr-flow"
+      ],
+      "verify_all_education": true,
+      "include_adjacent_marketing": true,
+      "require_early_career": true,
+      "job_board": "employer-feed"
     }
   ]
 }
