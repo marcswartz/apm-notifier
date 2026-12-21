@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import os
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from .config import Settings, load_sources
@@ -90,8 +91,14 @@ def run(store, notifier, search, roles, names, now):
         except PostingClosed:
             pass
         except FetchError as error:
-            if getattr(error.__cause__, "code", None) not in (404, 410):
-                return None, True
+            cause = error.__cause__
+            if isinstance(cause, HTTPError):
+                # Many indexed openings have already closed. Release the error
+                # response here instead of waiting for interpreter shutdown.
+                cause.close()
+                if cause.code in (404, 410):
+                    return None, False
+            return None, True
         except Exception:
             return None, True
         return None, False

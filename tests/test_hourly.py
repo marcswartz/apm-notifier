@@ -1,12 +1,13 @@
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from apm_notifier.discovery_boards import parse_url, resolve, SOURCE
 from apm_notifier.discovery_fit import review
@@ -182,6 +183,17 @@ class DiscoveryTests(unittest.TestCase):
         self.scan(NOW + timedelta(hours=2), rows=False)
         self.assertEqual(self.notifier.send_job.call_count, 2)
         self.assertEqual(self.store.job_counts(), (1, 0))
+
+    def test_closed_employer_response_is_released_and_not_retried(self):
+        body = BytesIO(b"Job closed")
+        def closed(*args):
+            raise FetchError("removed") from HTTPError(URL, 404, "Not Found", {}, body)
+        with patch("apm_notifier.hourly.resolve", side_effect=closed):
+            run(self.store, self.notifier, Mock(return_value=[dict(url=URL, title=APM.title)]), ROLE, {}, NOW)
+        self.assertTrue(body.closed)
+        _, reader = self.scan(NOW + timedelta(hours=1), rows=False)
+        reader.assert_not_called()
+        self.notifier.send_job.assert_not_called()
 
     def test_retry_unreadable_posting_without_new_search_hit(self):
         with patch("apm_notifier.hourly.resolve", side_effect=FetchError("timed out")):

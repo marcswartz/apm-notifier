@@ -7,6 +7,7 @@ from html import unescape
 import json
 import re
 import time
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
@@ -76,6 +77,9 @@ def discover(search, now, year, deadline):
             return None
         try:
             return search(*item)
+        except HTTPError as error:
+            error.close()
+            return None
         except Exception:
             return None  # Never log authenticated requests or third-party error bodies.
 
